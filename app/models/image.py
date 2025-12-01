@@ -32,4 +32,4 @@ class Image(Base):
 
     # Relationships
     dataset = relationship("Dataset", back_populates="images")
-    # annotations = relationship("Annotation", back_populates="image", cascade="all, delete-orphan")
+    annotations = relationship("Annotation", back_populates="image", cascade="all, delete-orphan") 

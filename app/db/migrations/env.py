@@ -14,7 +14,8 @@ from app.db.base import Base
 # Импортируем ВСЕ модели для autogenerate
 from app.models.dataset import Dataset
 from app.models.image import Image
-# from app.models.annotation import Annotation
+from app.models.label import Label
+from app.models.annotation import Annotation
 # from app.models.task import Task
 
 # Конфигурация Alembic
