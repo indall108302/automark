@@ -12,10 +12,10 @@ from app.core.config import settings
 from app.db.base import Base
 
 # Импортируем ВСЕ модели для autogenerate
-from app.models.dataset import Dataset  # noqa
-# from app.models.image import Image  # когда создадите
-# from app.models.annotation import Annotation  # когда создадите
-# from app.models.task import Task  # когда создадите
+from app.models.dataset import Dataset
+from app.models.image import Image
+# from app.models.annotation import Annotation
+# from app.models.task import Task
 
 # Конфигурация Alembic
 config = context.config
