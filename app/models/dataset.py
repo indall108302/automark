@@ -17,4 +17,4 @@ class Dataset(Base):
     # Relationships
     images = relationship("Image", back_populates="dataset", cascade="all, delete-orphan")
     labels = relationship("Label", back_populates="dataset", cascade="all, delete-orphan")
-
+    tasks = relationship("Task", back_populates="dataset", cascade="all, delete-orphan")

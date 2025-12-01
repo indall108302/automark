@@ -38,5 +38,35 @@ services:
       - postgres
       - redis
 
+  celery_worker:
+    build: .
+    container_name: celery_worker
+    command: celery -A app.workers.celery_app worker --loglevel=info --concurrency=2
+    volumes:
+      - .:/app
+      - ./storage:/app/storage
+    environment:
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=user
+      - POSTGRES_PASSWORD=password
+      - POSTGRES_DB=db
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - STORAGE_PATH=/app/storage
+    depends_on:
+      - postgres
+      - redis
+  #     Для GPU поддержки:
+     deploy:
+       resources:
+         reservations:
+           devices:
+             - driver: nvidia
+               count: 1
+               capabilities: [gpu]
+
 volumes:
   postgres_data:
+
+

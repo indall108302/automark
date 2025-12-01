@@ -16,7 +16,9 @@ from app.models.dataset import Dataset
 from app.models.image import Image
 from app.models.label import Label
 from app.models.annotation import Annotation
-# from app.models.task import Task
+from app.models.task import Task, TaskAssignment, TaskImage
+from app.models.user import User
+from app.models.ml_model import MLModel, AnalysisJob
 
 # Конфигурация Alembic
 config = context.config
