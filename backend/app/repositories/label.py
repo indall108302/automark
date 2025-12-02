@@ -9,7 +9,7 @@ class LabelRepository(BaseRepository[Label]):
     """Repository for Label model."""
 
     async def get_by_dataset(self, dataset_id: int) -> List[Label]:
-        """Get all labels for a dataset."""
+        """Get all labels for a datasets."""
         result = await self.session.execute(
             select(self.model)
             .where(self.model.dataset_id == dataset_id)
@@ -18,7 +18,7 @@ class LabelRepository(BaseRepository[Label]):
         return list(result.scalars().all())
 
     async def get_by_name(self, dataset_id: int, name: str) -> Optional[Label]:
-        """Get label by name within a dataset."""
+        """Get label by name within a datasets."""
         result = await self.session.execute(
             select(self.model)
             .where(

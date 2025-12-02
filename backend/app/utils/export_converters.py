@@ -153,10 +153,10 @@ class YOLOConverter:
             val_images_path: str = "images/val"
     ) -> str:
         """
-        Create YOLO dataset YAML configuration.
+        Create YOLO datasets YAML configuration.
 
         Example:
-        path: /path/to/dataset
+        path: /path/to/datasets
         train: images/train
         val: images/val
 

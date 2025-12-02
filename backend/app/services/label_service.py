@@ -17,21 +17,21 @@ class LabelService:
 
     async def create_label(self, label_in: LabelCreate) -> LabelResponse:
         """Create new label."""
-        # Check if dataset exists
+        # Check if datasets exists
         dataset = await self.dataset_repo.get(label_in.dataset_id)
         if not dataset:
             raise ValueError(f"Dataset with id {label_in.dataset_id} not found")
 
-        # Check if label name already exists in dataset
+        # Check if label name already exists in datasets
         existing = await self.label_repo.get_by_name(label_in.dataset_id, label_in.name)
         if existing:
-            raise ValueError(f"Label '{label_in.name}' already exists in dataset")
+            raise ValueError(f"Label '{label_in.name}' already exists in datasets")
 
         label = await self.label_repo.create(label_in.model_dump())
         return LabelResponse.model_validate(label)
 
     async def get_dataset_labels(self, dataset_id: int, with_stats: bool = False) -> List[LabelResponse]:
-        """Get all labels for a dataset."""
+        """Get all labels for a datasets."""
         labels = await self.label_repo.get_by_dataset(dataset_id)
 
         if with_stats:
@@ -62,7 +62,7 @@ class LabelService:
         if label_in.name and label_in.name != label.name:
             existing = await self.label_repo.get_by_name(label.dataset_id, label_in.name)
             if existing:
-                raise ValueError(f"Label '{label_in.name}' already exists in dataset")
+                raise ValueError(f"Label '{label_in.name}' already exists in datasets")
 
         updated_label = await self.label_repo.update(
             label, label_in.model_dump(exclude_unset=True)

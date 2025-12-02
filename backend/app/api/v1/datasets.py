@@ -18,7 +18,7 @@ async def create_dataset(
         dataset_in: DatasetCreate,
         db: AsyncSession = Depends(get_db),
 ):
-    """Create new dataset."""
+    """Create new datasets."""
     service = DatasetService(db)
     return await service.create_dataset(dataset_in)
 
@@ -39,7 +39,7 @@ async def get_dataset(
         dataset_id: int,
         db: AsyncSession = Depends(get_db),
 ):
-    """Get dataset by ID."""
+    """Get datasets by ID."""
     service = DatasetService(db)
     dataset = await service.get_dataset(dataset_id)
     if not dataset:
@@ -56,7 +56,7 @@ async def update_dataset(
         dataset_in: DatasetUpdate,
         db: AsyncSession = Depends(get_db),
 ):
-    """Update dataset."""
+    """Update datasets."""
     service = DatasetService(db)
     dataset = await service.update_dataset(dataset_id, dataset_in)
     if not dataset:
@@ -72,7 +72,7 @@ async def delete_dataset(
         dataset_id: int,
         db: AsyncSession = Depends(get_db),
 ):
-    """Delete dataset."""
+    """Delete datasets."""
     service = DatasetService(db)
     deleted = await service.delete_dataset(dataset_id)
     if not deleted:
@@ -90,7 +90,7 @@ async def upload_single_image(
         file: UploadFile = File(...),
         db: AsyncSession = Depends(get_db),
 ):
-    """Upload single image to dataset."""
+    """Upload single image to datasets."""
     service = ImageService(db)
     result = await service.upload_image(dataset_id, file)
 
@@ -109,7 +109,7 @@ async def upload_multiple_images(
         files: List[UploadFile] = File(...),
         db: AsyncSession = Depends(get_db),
 ):
-    """Upload multiple images to dataset."""
+    """Upload multiple images to datasets."""
     if len(files) > 100:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -141,7 +141,7 @@ async def get_dataset_images(
         limit: int = 100,
         db: AsyncSession = Depends(get_db),
 ):
-    """Get list of images in dataset."""
+    """Get list of images in datasets."""
     service = ImageService(db)
     return await service.get_dataset_images(dataset_id, skip, limit)
 
@@ -151,6 +151,6 @@ async def get_dataset_stats(
         dataset_id: int,
         db: AsyncSession = Depends(get_db),
 ):
-    """Get storage statistics for dataset."""
+    """Get storage statistics for datasets."""
     service = ImageService(db)
     return await service.get_dataset_stats(dataset_id)

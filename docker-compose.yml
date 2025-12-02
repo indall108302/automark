@@ -18,12 +18,14 @@ services:
       - "6379:6379"
 
   backend:
-    build: .
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
     container_name: automark_backend
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     volumes:
-      - .:/app
-      - ./storage:/app/storage
+      - ./backend:/app
+      - .backend/storage:/app/storage
     ports:
       - "8000:8000"
     environment:
@@ -39,12 +41,14 @@ services:
       - redis
 
   celery_worker:
-    build: .
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
     container_name: celery_worker
     command: celery -A app.workers.celery_app worker --loglevel=info --concurrency=2
     volumes:
-      - .:/app
-      - ./storage:/app/storage
+      - ./backend:/app
+      - .backend/storage:/app/storage
     environment:
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432
@@ -53,12 +57,12 @@ services:
       - POSTGRES_DB=db
       - REDIS_HOST=redis
       - REDIS_PORT=6379
-      - STORAGE_PATH=/app/storage
+      - STORAGE_PATH=/backend/app/storage
     depends_on:
       - postgres
       - redis
   #     Для GPU поддержки:
-     deploy:
+    deploy:
        resources:
          reservations:
            devices:
@@ -66,7 +70,18 @@ services:
                count: 1
                capabilities: [gpu]
 
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
 volumes:
   postgres_data:
-
+  storage_data:
 

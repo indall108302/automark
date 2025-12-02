@@ -14,7 +14,7 @@ class ExportJobRepository(BaseRepository[ExportJob]):
             skip: int = 0,
             limit: int = 100
     ) -> List[ExportJob]:
-        """Get export jobs for a dataset."""
+        """Get export jobs for a datasets."""
         result = await self.session.execute(
             select(self.model)
             .where(self.model.dataset_id == dataset_id)

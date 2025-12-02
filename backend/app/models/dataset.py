@@ -15,6 +15,6 @@ class Dataset(Base):
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
     # Relationships
-    images = relationship("Image", back_populates="dataset", cascade="all, delete-orphan")
-    labels = relationship("Label", back_populates="dataset", cascade="all, delete-orphan")
-    tasks = relationship("Task", back_populates="dataset", cascade="all, delete-orphan")
+    images = relationship("Image", back_populates="datasets", cascade="all, delete-orphan")
+    labels = relationship("Label", back_populates="datasets", cascade="all, delete-orphan")
+    tasks = relationship("Task", back_populates="datasets", cascade="all, delete-orphan")

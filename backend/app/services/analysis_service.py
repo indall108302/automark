@@ -112,7 +112,7 @@ class AnalysisService:
             image_ids = [ti.image_id for ti in task_images]
             task_id = request.task_id
         elif request.dataset_id:
-            # Get images from dataset
+            # Get images from datasets
             images = await self.image_repo.get_by_dataset(request.dataset_id, limit=10000)
             image_ids = [img.id for img in images]
             dataset_id = request.dataset_id

@@ -56,7 +56,7 @@ class AnnotationRepository(BaseRepository[Annotation]):
             skip: int = 0,
             limit: int = 100
     ) -> List[Annotation]:
-        """Get all annotations for a dataset."""
+        """Get all annotations for a datasets."""
         from backend.app.models.image import Image
 
         result = await self.session.execute(

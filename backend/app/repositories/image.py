@@ -14,7 +14,7 @@ class ImageRepository(BaseRepository[Image]):
             skip: int = 0,
             limit: int = 100
     ) -> List[Image]:
-        """Get images for a specific dataset."""
+        """Get images for a specific datasets."""
         result = await self.session.execute(
             select(self.model)
             .where(self.model.dataset_id == dataset_id)
@@ -25,7 +25,7 @@ class ImageRepository(BaseRepository[Image]):
         return list(result.scalars().all())
 
     async def count_by_dataset(self, dataset_id: int) -> int:
-        """Count images in a dataset."""
+        """Count images in a datasets."""
         result = await self.session.execute(
             select(func.count(self.model.id))
             .where(self.model.dataset_id == dataset_id)
@@ -40,7 +40,7 @@ class ImageRepository(BaseRepository[Image]):
         return result.scalar_one_or_none()
 
     async def delete_by_dataset(self, dataset_id: int) -> int:
-        """Delete all images for a dataset."""
+        """Delete all images for a datasets."""
         images = await self.get_by_dataset(dataset_id, limit=10000)
         count = len(images)
         for image in images:

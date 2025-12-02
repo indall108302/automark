@@ -22,13 +22,13 @@ async def create_label(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
-@router.get("/dataset/{dataset_id}", response_model=List[LabelResponse])
+@router.get("/datasets/{dataset_id}", response_model=List[LabelResponse])
 async def get_dataset_labels(
     dataset_id: int,
     with_stats: bool = Query(False, description="Include annotation counts"),
     db: AsyncSession = Depends(get_db),
 ):
-    """Get all labels for a dataset."""
+    """Get all labels for a datasets."""
     service = LabelService(db)
     return await service.get_dataset_labels(dataset_id, with_stats)
 

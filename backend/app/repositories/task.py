@@ -15,7 +15,7 @@ class TaskRepository(BaseRepository[Task]):
             skip: int = 0,
             limit: int = 100
     ) -> List[Task]:
-        """Get tasks for a dataset."""
+        """Get tasks for a datasets."""
         query = select(self.model).where(self.model.dataset_id == dataset_id)
 
         if status:

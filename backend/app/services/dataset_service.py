@@ -13,12 +13,12 @@ class DatasetService:
         self.repository = DatasetRepository(Dataset, session)
 
     async def create_dataset(self, dataset_in: DatasetCreate) -> DatasetResponse:
-        """Create new dataset."""
+        """Create new datasets."""
         dataset = await self.repository.create(dataset_in.model_dump())
         return DatasetResponse.model_validate(dataset)
 
     async def get_dataset(self, dataset_id: int) -> Optional[DatasetResponse]:
-        """Get dataset by ID."""
+        """Get datasets by ID."""
         dataset = await self.repository.get(dataset_id)
         if dataset:
             return DatasetResponse.model_validate(dataset)
@@ -34,7 +34,7 @@ class DatasetService:
     async def update_dataset(
             self, dataset_id: int, dataset_in: DatasetUpdate
     ) -> Optional[DatasetResponse]:
-        """Update dataset."""
+        """Update datasets."""
         dataset = await self.repository.get(dataset_id)
         if not dataset:
             return None
@@ -45,5 +45,5 @@ class DatasetService:
         return DatasetResponse.model_validate(updated_dataset)
 
     async def delete_dataset(self, dataset_id: int) -> bool:
-        """Delete dataset."""
+        """Delete datasets."""
         return await self.repository.delete(dataset_id)

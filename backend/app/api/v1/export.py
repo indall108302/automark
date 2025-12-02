@@ -22,7 +22,7 @@ async def create_export(
         db: AsyncSession = Depends(get_db),
 ):
     """
-    Create export job for dataset annotations.
+    Create export job for datasets annotations.
 
     Example request for COCO format:
     ```
@@ -58,7 +58,7 @@ async def create_export(
 
 @router.get("/", response_model=List[ExportJobResponse])
 async def list_exports(
-        dataset_id: Optional[int] = Query(None, description="Filter by dataset"),
+        dataset_id: Optional[int] = Query(None, description="Filter by datasets"),
         status: Optional[ExportStatus] = Query(None, description="Filter by status"),
         format: Optional[ExportFormat] = Query(None, description="Filter by format"),
         skip: int = Query(0, ge=0),

@@ -25,9 +25,9 @@ class ImageService:
             dataset_id: int,
             file: UploadFile
     ) -> ImageUploadResponse:
-        """Upload single image to dataset."""
+        """Upload single image to datasets."""
 
-        # Check if dataset exists
+        # Check if datasets exists
         dataset = await self.dataset_repo.get(dataset_id)
         if not dataset:
             return ImageUploadResponse(
@@ -93,7 +93,7 @@ class ImageService:
             skip: int = 0,
             limit: int = 100
     ) -> List[ImageResponse]:
-        """Get images for a dataset."""
+        """Get images for a datasets."""
         images = await self.image_repo.get_by_dataset(dataset_id, skip, limit)
         return [ImageResponse.model_validate(img) for img in images]
 
@@ -117,7 +117,7 @@ class ImageService:
         return await self.image_repo.delete(image_id)
 
     async def get_dataset_stats(self, dataset_id: int) -> dict:
-        """Get statistics for dataset images."""
+        """Get statistics for datasets images."""
         count = await self.image_repo.count_by_dataset(dataset_id)
         storage_info = self.storage.get_dataset_storage_info(dataset_id)
 

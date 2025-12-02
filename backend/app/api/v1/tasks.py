@@ -33,7 +33,7 @@ async def create_task(
 
 @router.get("/", response_model=List[TaskResponse])
 async def list_tasks(
-    dataset_id: Optional[int] = Query(None, description="Filter by dataset"),
+    dataset_id: Optional[int] = Query(None, description="Filter by datasets"),
     user_id: Optional[int] = Query(None, description="Filter by assigned user"),
     status: Optional[TaskStatus] = Query(None, description="Filter by status"),
     skip: int = Query(0, ge=0),

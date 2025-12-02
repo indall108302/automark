@@ -148,7 +148,7 @@ class AnnotationService:
             skip: int = 0,
             limit: int = 100
     ) -> List[AnnotationResponse]:
-        """Get all annotations for a dataset."""
+        """Get all annotations for a datasets."""
         annotations = await self.annotation_repo.get_dataset_annotations(
             dataset_id, skip, limit
         )

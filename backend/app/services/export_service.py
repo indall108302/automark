@@ -29,7 +29,7 @@ class ExportService:
     async def create_export(self, request: ExportRequest) -> ExportJobResponse:
         """Create new export job."""
 
-        # Validate dataset exists
+        # Validate datasets exists
         dataset = await self.dataset_repo.get(request.dataset_id)
         if not dataset:
             raise ValueError(f"Dataset {request.dataset_id} not found")

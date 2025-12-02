@@ -27,7 +27,7 @@ import random
 
 @celery_app.task(bind=True, name="export.create_export")
 def create_export_task(self, job_id: int):
-    """Celery task for creating dataset export."""
+    """Celery task for creating datasets export."""
     return asyncio.run(create_export_async(self, job_id))
 
 
@@ -50,7 +50,7 @@ async def create_export_async(task, job_id: int):
         await session.commit()
 
         try:
-            # Get dataset
+            # Get datasets
             dataset = await session.get(Dataset, job.dataset_id)
             if not dataset:
                 raise ValueError(f"Dataset {job.dataset_id} not found")
@@ -101,7 +101,7 @@ async def create_export_async(task, job_id: int):
             export_dir = Path(storage.storage_root) / "exports" / f"export_{job_id}"
             export_dir.mkdir(parents=True, exist_ok=True)
 
-            # Split dataset if specified
+            # Split datasets if specified
             split_config = params.get("split")
             if split_config:
                 images = await split_dataset(images, split_config)

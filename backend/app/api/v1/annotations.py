@@ -101,13 +101,13 @@ async def delete_annotation(
         )
 
 
-@router.get("/dataset/{dataset_id}/all", response_model=List[AnnotationResponse])
+@router.get("/datasets/{dataset_id}/all", response_model=List[AnnotationResponse])
 async def get_dataset_annotations(
     dataset_id: int,
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=1000),
     db: AsyncSession = Depends(get_db),
 ):
-    """Get all annotations for a dataset."""
+    """Get all annotations for a datasets."""
     service = AnnotationService(db)
     return await service.get_dataset_annotations(dataset_id, skip, limit)

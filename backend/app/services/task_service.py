@@ -34,7 +34,7 @@ class TaskService:
 
     async def create_task(self, task_in: TaskCreate) -> TaskResponse:
         """Create new task."""
-        # Check if dataset exists
+        # Check if datasets exists
         dataset = await self.dataset_repo.get(task_in.dataset_id)
         if not dataset:
             raise ValueError(f"Dataset with id {task_in.dataset_id} not found")
@@ -54,7 +54,7 @@ class TaskService:
                         "image_id": image_id
                     })
         else:
-            # Add all dataset images
+            # Add all datasets images
             images = await self.image_repo.get_by_dataset(task_in.dataset_id, limit=10000)
             for image in images:
                 await self.task_image_repo.create({

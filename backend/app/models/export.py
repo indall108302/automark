@@ -26,7 +26,7 @@ class ExportStatus(str, enum.Enum):
 
 
 class ExportJob(Base):
-    """Export job for dataset annotations."""
+    """Export job for datasets annotations."""
     __tablename__ = "export_jobs"
 
     id = Column(Integer, primary_key=True, index=True)

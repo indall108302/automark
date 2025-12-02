@@ -20,7 +20,7 @@ class StorageService:
         (self.storage_root / "exports").mkdir(exist_ok=True)
 
     def get_dataset_path(self, dataset_id: int) -> Path:
-        """Get storage path for a specific dataset."""
+        """Get storage path for a specific datasets."""
         dataset_path = self.storage_root / "datasets" / str(dataset_id) / "images"
         dataset_path.mkdir(parents=True, exist_ok=True)
         return dataset_path
@@ -46,7 +46,7 @@ class StorageService:
         if unique_filename is None:
             unique_filename = self.generate_unique_filename(file.filename)
 
-        # Get dataset storage path
+        # Get datasets storage path
         dataset_path = self.get_dataset_path(dataset_id)
         file_path = dataset_path / unique_filename
 
@@ -78,7 +78,7 @@ class StorageService:
             return False
 
     def get_dataset_storage_info(self, dataset_id: int) -> dict:
-        """Get storage statistics for a dataset."""
+        """Get storage statistics for a datasets."""
         dataset_path = self.get_dataset_path(dataset_id)
 
         total_size = 0

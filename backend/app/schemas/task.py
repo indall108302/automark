@@ -33,7 +33,7 @@ class TaskBase(BaseModel):
 class TaskCreate(TaskBase):
     """Schema for creating task."""
     dataset_id: int
-    image_ids: Optional[List[int]] = None  # If None, use all dataset images
+    image_ids: Optional[List[int]] = None  # If None, use all datasets images
 
 
 class TaskUpdate(BaseModel):
