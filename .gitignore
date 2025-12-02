@@ -1,0 +1,95 @@
+# created by virtualenv automatically
+/.idea/
+.ipynb_checkpoints
+.mypy_cache
+.vscode
+__pycache__
+.pytest_cache
+htmlcov
+dist
+site
+.coverage*
+coverage.xml
+.netlify
+test.db
+log.txt
+Pipfile.lock
+env3.*
+*.xml
+backend/.env
+.xml*
+docs_build
+site_build
+.venv
+docs.zip
+archive.zip
+
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+### Universal ###
+# Common files that should be ignored in all projects
+
+# Logs
+*.log
+# Temporary files
+*.tmp
+*~
+
+*.bak
+# Environment files (containing secrets, API keys, credentials)
+.env
+*.env
+.env.*
+
+# Local configuration that shouldn't be shared
+*.local
+
+### Typescript ###
+# typescript specific files
+
+*.tsbuildinfo
+node_modules/
+dist/
+
+### Vue ###
+# Vue.js build files and development artifacts
+
+.DS_Store
+node_modules
+dist
+dist-ssr
+coverage
+
+*.local
+.output
+storybook-static/
+.vuepress/dist
+/cypress/videos/
+
+/cypress/screenshots/
+.env.local
+.env.*.local
+*.log
