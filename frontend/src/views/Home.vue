@@ -13,9 +13,7 @@
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm text-gray-600">Datasets</p>
-            <p class="text-2xl font-bold text-gray-900">
-              {{ datasetsStore.loading ? '-' : datasetsStore.datasetsCount }}
-            </p>
+            <p class="text-2xl font-bold text-gray-900">-</p>
           </div>
           <el-icon :size="40" class="text-primary-600">
             <FolderOpened />
@@ -27,9 +25,7 @@
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm text-gray-600">Images</p>
-            <p class="text-2xl font-bold text-gray-900">
-              {{ imagesStore.loading ? '-' : imagesStore.images.length }}
-            </p>
+            <p class="text-2xl font-bold text-gray-900">-</p>
           </div>
           <el-icon :size="40" class="text-green-600">
             <Picture />
@@ -41,9 +37,7 @@
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm text-gray-600">Annotations</p>
-            <p class="text-2xl font-bold text-gray-900">
-              {{ annotationsStore.loading ? '-' : annotationsStore.annotationsCount }}
-            </p>
+            <p class="text-2xl font-bold text-gray-900">-</p>
           </div>
           <el-icon :size="40" class="text-blue-600">
             <Edit />
@@ -55,9 +49,7 @@
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm text-gray-600">Active Tasks</p>
-            <p class="text-2xl font-bold text-gray-900">
-              {{ tasksStore.loading ? '-' : tasksStore.tasks.length }}
-            </p>
+            <p class="text-2xl font-bold text-gray-900">-</p>
           </div>
           <el-icon :size="40" class="text-orange-600">
             <Document />
@@ -114,23 +106,5 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue'
 import { FolderOpened, Picture, Edit, Document, Operation } from '@element-plus/icons-vue'
-import { useDatasetsStore } from '@/stores/datasets'
-import { useImagesStore } from '@/stores/images'
-import { useAnnotationsStore } from '@/stores/annotations'
-import { useTasksStore } from '@/stores/tasks'
-
-const datasetsStore = useDatasetsStore()
-const imagesStore = useImagesStore()
-const annotationsStore = useAnnotationsStore()
-const tasksStore = useTasksStore()
-
-onMounted(async () => {
-  // Load initial data
-  await Promise.all([
-    datasetsStore.fetchDatasets(),
-    tasksStore.fetchTasks(),
-  ])
-})
 </script>
