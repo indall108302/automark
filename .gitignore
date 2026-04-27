@@ -1,95 +1,58 @@
-# created by virtualenv automatically
-/.idea/
-.ipynb_checkpoints
-.mypy_cache
-.vscode
-__pycache__
-.pytest_cache
-htmlcov
-dist
-site
-.coverage*
-coverage.xml
-.netlify
-test.db
-log.txt
-Pipfile.lock
-env3.*
-*.xml
-backend/.env
-.xml*
-docs_build
-site_build
-.venv
-docs.zip
-archive.zip
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+backend/app/ml/checkpoints/
 
-# Logs
-logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
+# Virtual Environments
+.venv/
+env/
+venv/
+ENV/
 
-node_modules
-dist
-dist-ssr
-*.local
-
-# Editor directories and files
-.vscode/*
-!.vscode/extensions.json
-.idea
-.DS_Store
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
-
-### Universal ###
-# Common files that should be ignored in all projects
-
-# Logs
-*.log
-# Temporary files
-*.tmp
-*~
-
-*.bak
-# Environment files (containing secrets, API keys, credentials)
-.env
-*.env
-.env.*
-
-# Local configuration that shouldn't be shared
-*.local
-
-### Typescript ###
-# typescript specific files
-
-*.tsbuildinfo
-node_modules/
+# Distribution / packaging
 dist/
+build/
+*.egg-info/
 
-### Vue ###
-# Vue.js build files and development artifacts
+# Unit test / coverage reports
+.pytest_cache/
+.coverage
+htmlcov/
 
+# Backend specific
+backend/.env
+backend/storage/
+backend/app/db/test.db
+
+# Frontend specific
+frontend/node_modules/
+frontend/dist/
+frontend/.env.*.local
+frontend/.env.local
+
+# ML Models and Data
+*.pt
+*.pth
+*.onnx
+*.weights
+datasets/
+data/
+runs/
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
 .DS_Store
-node_modules
-dist
-dist-ssr
-coverage
+Thumbs.db
 
-*.local
-.output
-storybook-static/
-.vuepress/dist
-/cypress/videos/
+# Docker
+.docker/
 
-/cypress/screenshots/
-.env.local
-.env.*.local
+# Logs
 *.log
+logs/
