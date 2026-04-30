@@ -12,6 +12,7 @@ from backend.app.core.config import settings
 from backend.app.db.base import Base
 
 # Импортируем ВСЕ модели для autogenerate
+from backend.app.models import *
 
 # Конфигурация Alembic
 config = context.config

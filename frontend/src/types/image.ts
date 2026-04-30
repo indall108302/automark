@@ -3,6 +3,7 @@ export interface Image {
   dataset_id: number
   original_filename: string
   stored_filename: string
+  file_path: string
   file_size: number
   width?: number
   height?: number

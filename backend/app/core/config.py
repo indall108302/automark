@@ -10,8 +10,9 @@ class Settings(BaseSettings):
     )
 
     # Application
-    APP_NAME: str = "automark"
-    APP_VERSION: str = "0.1.0"
+    PROJECT_NAME: str = "automark"
+    VERSION: str = "0.1.0"
+    API_V1_STR: str = "/api/v1"
     DEBUG: bool = False
 
     # Database
@@ -26,7 +27,15 @@ class Settings(BaseSettings):
     REDIS_PORT: int = 6379
 
     # Storage
+    STORAGE_TYPE: str = "local"  # "local" or "s3"
     STORAGE_PATH: str = "./storage"
+    
+    # S3 / MinIO
+    S3_ENDPOINT: Optional[str] = None
+    S3_ACCESS_KEY: Optional[str] = None
+    S3_SECRET_KEY: Optional[str] = None
+    S3_BUCKET: str = "automark"
+    S3_USE_SSL: bool = False
 
     # Security
     SECRET_KEY: str

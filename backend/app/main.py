@@ -45,8 +45,7 @@ app.include_router(api_router, prefix=settings.API_V1_STR)
 @app.on_event("startup")
 async def startup_event():
     """Initialize database connection pool."""
-    session_manager = sessionmanager.SessionManager()
-    session_manager.init_db()
+    sessionmanager.init_db()
     print(f"✓ Database initialized")
     print(f"✓ Storage path: {settings.STORAGE_PATH}")
 

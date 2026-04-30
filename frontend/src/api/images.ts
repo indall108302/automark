@@ -1,4 +1,4 @@
-import { get, post, del, apiClient } from './client'
+import { get, del, apiClient } from './client'
 import type { Image, ImageUploadResponse } from '@/types/image'
 import type { PaginationParams } from '@/types/common'
 

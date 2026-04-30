@@ -38,4 +38,9 @@ class User(Base):
     last_login = Column(DateTime(timezone=True), nullable=True)
 
     # Relationships
-    task_assignments = relationship("TaskAssignment", back_populates="user", cascade="all, delete-orphan")
+    task_assignments = relationship(
+        "TaskAssignment",
+        back_populates="user",
+        foreign_keys="[TaskAssignment.user_id]",
+        cascade="all, delete-orphan"
+    )

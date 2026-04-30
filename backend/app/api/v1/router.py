@@ -1,5 +1,8 @@
 from fastapi import APIRouter
-from backend.app.api.v1 import annotations, analysis, users, export, ml_models, labels, tasks, datasets
+from backend.app.api.v1 import (
+    annotations, analysis, users, export, 
+    ml_models, labels, tasks, datasets, ml_inference
+)
 
 api_router = APIRouter()
 
@@ -11,3 +14,4 @@ api_router.include_router(tasks.router)
 api_router.include_router(ml_models.router)
 api_router.include_router(analysis.router)
 api_router.include_router(export.router)
+api_router.include_router(ml_inference.router)

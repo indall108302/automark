@@ -5,7 +5,13 @@ from backend.app.core.config import settings
 celery_app = Celery(
     "automark_worker",
     broker=settings.REDIS_URL,
-    backend=settings.REDIS_URL
+    backend=settings.REDIS_URL,
+    include=[
+        "backend.app.workers.analysis_worker",
+        "backend.app.workers.export_worker",
+        "backend.app.workers.maintenance_worker",
+        "backend.app.workers.video_worker",
+    ]
 )
 
 celery_app.conf.update(

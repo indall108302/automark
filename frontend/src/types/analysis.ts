@@ -21,7 +21,7 @@ export interface AutoAnnotateRequest {
   dataset_id?: number
   task_id?: number
   image_ids?: number[]
-  text_prompt: string
+  text_prompt?: string
   box_threshold?: number
   text_threshold?: number
   use_sam?: boolean
