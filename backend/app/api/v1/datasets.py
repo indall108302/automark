@@ -1,7 +1,15 @@
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form, BackgroundTasks
+import shutil
+import os
+import tempfile
+import zipfile
+import mimetypes
+import uuid
+from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List
 
+from backend.app.core.config import settings
 from backend.app.db.session import get_db
 from backend.app.services.dataset_service import DatasetService
 from backend.app.services.image_service import ImageService
@@ -21,6 +29,94 @@ async def create_dataset(
     """Create new datasets."""
     service = DatasetService(db)
     return await service.create_dataset(dataset_in)
+
+
+@router.post("/with-file", response_model=DatasetResponse, status_code=status.HTTP_201_CREATED)
+async def create_dataset_with_file(
+        background_tasks: BackgroundTasks,
+        name: str = Form(...),
+        description: str = Form(None),
+        file: UploadFile = File(...),
+        db: AsyncSession = Depends(get_db),
+):
+    """Create dataset and upload archive or video."""
+    # Determine type
+    is_video = False
+    content_type = file.content_type
+    
+    if content_type and content_type.startswith("video/"):
+        is_video = True
+    elif file.filename.endswith((".mp4", ".avi", ".mov")):
+        is_video = True
+        
+    dataset_in = DatasetCreate(
+        name=name,
+        description=description,
+        is_sequence=is_video
+    )
+    
+    # Create dataset
+    dataset_service = DatasetService(db)
+    dataset = await dataset_service.create_dataset(dataset_in)
+    
+    # Save file to shared storage for workers
+    tmp_dir = Path(settings.STORAGE_PATH) / "tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    
+    suffix = os.path.splitext(file.filename)[1]
+    tmp_path = str(tmp_dir / f"{uuid.uuid4()}{suffix}")
+    
+    with open(tmp_path, "wb") as f:
+        shutil.copyfileobj(file.file, f)
+
+    if is_video:
+        # Trigger celery
+        from backend.app.workers.video_worker import process_video_task
+        process_video_task.delay(dataset.id, tmp_path)
+    else:
+        # Process ZIP archive synchronously
+        if file.filename.endswith(".zip") or content_type == "application/zip":
+            # Better to do this in a background task or right now if small
+            background_tasks.add_task(process_zip_archive, dataset.id, tmp_path)
+        else:
+            # Maybe just a single image? We ignore for now or handle it
+            pass
+
+    return dataset
+
+async def process_zip_archive(dataset_id: int, zip_path: str):
+    """Extract zip and upload images."""
+    from backend.app.db.session import sessionmanager
+    
+    if sessionmanager.session_factory is None:
+        sessionmanager.init_db()
+    
+    async with sessionmanager.session_factory() as session:
+        image_service = ImageService(session)
+        
+        with tempfile.TemporaryDirectory() as extract_dir:
+            with zipfile.ZipFile(zip_path, 'r') as zip_ref:
+                zip_ref.extractall(extract_dir)
+                
+            for root, _, files in os.walk(extract_dir):
+                for file_name in files:
+                    file_path = os.path.join(root, file_name)
+                    mime_type, _ = mimetypes.guess_type(file_path)
+                    
+                    if mime_type and mime_type.startswith('image/'):
+                        with open(file_path, "rb") as f:
+                            from fastapi import UploadFile
+                            import io
+                            file_obj = UploadFile(
+                                filename=file_name,
+                                file=io.BytesIO(f.read()),
+                                headers={"content-type": mime_type}
+                            )
+                            await image_service.upload_image(dataset_id, file_obj)
+                            
+    if os.path.exists(zip_path):
+        os.unlink(zip_path)
+
 
 
 @router.get("/", response_model=List[DatasetResponse])

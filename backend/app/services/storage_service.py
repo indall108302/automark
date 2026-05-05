@@ -36,6 +36,19 @@ class StorageService:
         ) as client:
             yield client
 
+    async def ensure_bucket_exists(self):
+        """Check if bucket exists and create it if not (only for S3)."""
+        if self.storage_type != "s3":
+            return
+            
+        async with self._get_s3_client() as s3:
+            try:
+                await s3.head_bucket(Bucket=settings.S3_BUCKET)
+            except Exception:
+                print(f"DEBUG: Bucket {settings.S3_BUCKET} not found. Creating...")
+                await s3.create_bucket(Bucket=settings.S3_BUCKET)
+                print(f"DEBUG: Bucket {settings.S3_BUCKET} created.")
+
     def get_dataset_path(self, dataset_id: int) -> str:
         """Get relative storage path for a specific datasets."""
         return f"datasets/{dataset_id}/images"
@@ -98,7 +111,7 @@ class StorageService:
                     Params={'Bucket': settings.S3_BUCKET, 'Key': relative_path},
                     ExpiresIn=3600
                 )
-        return f"/api/v1/storage/file/{relative_path}"
+        return f"/storage/{relative_path}"
 
     async def get_image_full_path_local(self, relative_path: str) -> Path:
         """

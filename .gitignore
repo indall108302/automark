@@ -36,8 +36,8 @@ frontend/.env.local
 *.pth
 *.onnx
 *.weights
-datasets/
-data/
+/datasets/
+/data/
 runs/
 
 # IDEs

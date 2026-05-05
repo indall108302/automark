@@ -4,7 +4,7 @@ import type { Label, CreateLabelRequest, UpdateLabelRequest } from '@/types/labe
 export const labelsAPI = {
   // Get labels by dataset
   getByDataset: (datasetId: number) =>
-    get<Label[]>(`/labels/dataset/${datasetId}`),
+    get<Label[]>(`/labels/datasets/${datasetId}`),
 
   // Get single label
   getById: (id: number) =>

@@ -36,10 +36,11 @@ async def auto_annotate_async(
 ):
     """Async implementation of auto-annotation (SAM2 only)."""
 
-    session_manager = SessionManager()
-    session_manager.init_db()
+    from backend.app.db.session import sessionmanager
+    if sessionmanager.session_factory is None:
+        sessionmanager.init_db()
 
-    async with session_manager.session_factory() as session:
+    async with sessionmanager.session_factory() as session:
         job = await session.get(AnalysisJob, job_id)
         if not job:
             return {"error": "Job not found"}
@@ -106,45 +107,75 @@ async def auto_annotate_async(
             
             elif mode == "tracking":
                 # Video tracking logic
-                # Parameters should include initial prompts for frame 0 or similar
                 prompts = parameters.get("prompts", [])
                 if not prompts:
                     raise ValueError("Tracking mode requires initial prompts")
                 
-                # Assume all image_ids belong to the same video sequence
-                # We need a directory of frames
-                # In current structure, they are in datasets/<id>/images/
                 if image_ids:
                     first_image = await session.get(Image, image_ids[0])
                     video_dir = Path(storage_service.storage_root) / Path(first_image.file_path).parent
                     
-                    track_results = await sam_model.propagate_in_video(
-                        str(video_dir),
-                        prompts=prompts
-                    )
-                    
-                    # Save results to DB
-                    # Map track_results frame_idx to image_ids
-                    # (Assuming image_ids are sorted by frame)
-                    for res in track_results:
-                        f_idx = res["frame_idx"]
-                        if f_idx < len(image_ids):
-                            img_id = image_ids[f_idx]
-                            for obj in res["objects"]:
-                                annot = Annotation(
-                                    image_id=img_id,
-                                    type=AnnotationType.POLYGON,
-                                    geometry={"points": obj["polygon"]},
-                                    source="sam2_tracking",
-                                    attributes={"obj_id": obj["obj_id"]}
-                                )
-                                session.add(annot)
+                    try:
+                        # 1. Initialize video predictor state
+                        sam_model.load_video(str(video_dir))
+                        
+                        # 2. Add prompts
+                        for prompt in prompts:
+                            frame_idx = prompt.get("frame_idx", 0)
+                            obj_id = prompt.get("obj_id", 1)
                             
-                            img = await session.get(Image, img_id)
-                            img.is_annotated = True
-                    
-                    successful = len(image_ids)
-                    await session.commit()
+                            points = prompt.get("points")
+                            labels = prompt.get("labels")
+                            
+                            # Convert to numpy arrays if provided
+                            pt_np = np.array(points, dtype=np.float32) if points is not None else None
+                            lbl_np = np.array(labels, dtype=np.int32) if labels is not None else None
+                            
+                            box = prompt.get("box")
+                            box_np = np.array(box, dtype=np.float32) if box is not None else None
+                            
+                            sam_model.add_video_prompt(
+                                frame_idx=frame_idx,
+                                obj_id=obj_id,
+                                points=pt_np,
+                                labels=lbl_np,
+                                box=box_np
+                            )
+                        
+                        # 3. Propagate in video
+                        start_frame = parameters.get("start_frame_idx", 0)
+                        max_frames = parameters.get("max_frame_num_to_track")
+                        
+                        track_results = await asyncio.to_thread(
+                            sam_model.propagate_in_video,
+                            start_frame_idx=start_frame,
+                            max_frame_num_to_track=max_frames
+                        )
+                        
+                        # 4. Save results to DB
+                        for res in track_results:
+                            f_idx = res["frame_idx"]
+                            if f_idx < len(image_ids):
+                                img_id = image_ids[f_idx]
+                                for obj in res["objects"]:
+                                    annot = Annotation(
+                                        image_id=img_id,
+                                        type=AnnotationType.POLYGON,
+                                        geometry={"points": obj["polygon"]},
+                                        source="sam2_tracking",
+                                        attributes={"obj_id": obj["obj_id"]}
+                                    )
+                                    session.add(annot)
+                                
+                                img = await session.get(Image, img_id)
+                                img.is_annotated = True
+                        
+                        successful = len(image_ids)
+                        await session.commit()
+                        
+                    finally:
+                        # 5. Clean up VRAM
+                        sam_model.reset_video_state()
 
             # Complete job
             job.status = AnalysisJobStatus.COMPLETED

@@ -54,6 +54,7 @@ services:
       - S3_SECRET_KEY=${S3_SECRET_KEY:-password123}
       - S3_BUCKET=${S3_BUCKET:-automark}
       - STORAGE_TYPE=s3
+      - SECRET_KEY=${SECRET_KEY:-dev_secret_key_123}
     depends_on:
       - postgres
       - redis
@@ -82,6 +83,7 @@ services:
       - S3_SECRET_KEY=${S3_SECRET_KEY:-password123}
       - S3_BUCKET=${S3_BUCKET:-automark}
       - STORAGE_TYPE=s3
+      - SECRET_KEY=${SECRET_KEY:-dev_secret_key_123}
     depends_on:
       - postgres
       - redis

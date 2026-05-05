@@ -14,6 +14,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: 'Datasets' },
   },
   {
+    path: '/datasets/:datasetId',
+    name: 'dataset-detail',
+    component: () => import('@/views/datasets/DatasetDetail.vue'),
+    meta: { title: 'Dataset Details' },
+  },
+  {
     path: '/datasets/:datasetId/editor',
     name: 'editor',
     component: () => import('@/views/editor/AnnotationEditor.vue'),

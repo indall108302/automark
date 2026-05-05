@@ -5,7 +5,7 @@ import type { PaginationParams } from '@/types/common'
 export const imagesAPI = {
   // Get images by dataset
   getByDataset: (datasetId: number, params?: PaginationParams) =>
-    get<Image[]>(`/images/dataset/${datasetId}`, params),
+    get<Image[]>(`/datasets/${datasetId}/images`, params),
 
   // Get single image
   getById: (id: number) =>

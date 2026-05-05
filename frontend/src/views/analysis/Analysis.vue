@@ -21,14 +21,29 @@
             </el-select>
           </el-form-item>
           
-          <el-form-item label="Модель">
-            <el-select v-model="selectedModel" class="w-full">
-              <el-option label="SAM2-Hiera-Large (Balanced)" value="sam2" />
-            </el-select>
+          <el-form-item label="Текстовый промпт (через точку)">
+            <el-input 
+              v-model="textPrompt" 
+              placeholder="Напр: car . person . dog" 
+              helper="Объекты, которые нужно найти автоматически"
+            />
           </el-form-item>
 
+          <el-row :gutter="20">
+            <el-col :span="12">
+              <el-form-item label="Порог уверенности">
+                <el-input-number v-model="boxThreshold" :step="0.05" :min="0" :max="1" class="w-full" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
+              <el-form-item label="SAM2 уточнение">
+                <el-switch v-model="useSam" />
+              </el-form-item>
+            </el-col>
+          </el-row>
+
           <el-alert 
-            title="Авторазметка может занять длительное время в зависимости от количества изображений" 
+            title="Авторазметка запустит Grounding DINO для поиска объектов по тексту и SAM2 для создания точных масок." 
             type="info" 
             show-icon 
             :closable="false"
@@ -39,10 +54,10 @@
             type="primary" 
             class="w-full" 
             :loading="processing"
-            :disabled="!selectedDatasetId"
+            :disabled="!selectedDatasetId || !textPrompt"
             @click="startAutoLabeling"
           >
-            Запустить процесс
+            Запустить авторазметку
           </el-button>
         </el-form>
       </el-card>
@@ -79,26 +94,32 @@ import { ElMessage } from 'element-plus'
 const datasets = ref<any[]>([])
 const jobs = ref<any[]>([])
 const selectedDatasetId = ref<number | null>(null)
-const selectedModel = ref('sam2')
+const textPrompt = ref('')
+const boxThreshold = ref(0.35)
+const useSam = ref(true)
 const processing = ref(false)
 
 async function loadData() {
   try {
     datasets.value = await datasetsAPI.getAll()
-    jobs.value = await analysisAPI.jobs.getAll()
+    const jobsRes = await analysisAPI.jobs.getAll()
+    jobs.value = Array.isArray(jobsRes) ? jobsRes : []
   } catch (e) {
     ElMessage.error('Ошибка загрузки данных')
   }
 }
 
 async function startAutoLabeling() {
-  if (!selectedDatasetId.value) return
+  if (!selectedDatasetId.value || !textPrompt.value) return
   
   try {
     processing.value = true
     await analysisAPI.autoAnnotate({
       dataset_id: selectedDatasetId.value as number,
-      model_id: 1
+      model_id: 1,
+      text_prompt: textPrompt.value,
+      box_threshold: boxThreshold.value,
+      use_sam: useSam.value
     })
     ElMessage.success('Задание успешно создано')
     await loadData()

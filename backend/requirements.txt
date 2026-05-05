@@ -5,13 +5,14 @@ opencv-python-headless==4.10.0.84
 matplotlib==3.9.2
 pycocotools==2.0.8
 tqdm==4.67.0
+huggingface_hub==1.13.0
 
 # FastAPI Infrastructure
 fastapi==0.115.0
 uvicorn[standard]==0.32.0
 sqlalchemy[asyncio]==2.0.35
 alembic==1.14.0
-pydantic==2.9.2
+pydantic[email]==2.9.2
 pydantic-settings==2.6.1
 python-multipart==0.0.17
 
@@ -26,3 +27,4 @@ asyncpg==0.30.0
 pillow==11.0.0
 python-dotenv==1.0.1
 python-magic==0.4.27
+requests==2.33.1

@@ -1,5 +1,6 @@
 import torch
 import numpy as np
+import os
 from typing import List, Dict, Any, Optional
 from PIL import Image
 import cv2
@@ -28,6 +29,17 @@ class SAM2Inference:
         self.model_checkpoint_path = model_checkpoint_path
         self.model_config = model_config
 
+        # Verify checkpoint exists
+        if not os.path.exists(model_checkpoint_path):
+            print(f"CRITICAL: SAM2 Checkpoint not found at {model_checkpoint_path}")
+            print("Please run 'python scripts/downloads_models.py' inside the container.")
+            self.model = None
+            self.image_predictor = None
+            self.video_predictor = None
+            self.mask_generator = None
+            self.version = "missing"
+            return
+
         try:
             # Инициализация основной модели
             self.model = build_sam2(model_config, model_checkpoint_path, device=self.device)
@@ -40,12 +52,16 @@ class SAM2Inference:
             self.version = "sam2"
         except Exception as e:
             print(f"Error loading SAM2: {e}. Falling back to SAM1.")
-            self.model = sam_model_registry["vit_h"](checkpoint=model_checkpoint_path)
-            self.model.to(device=self.device)
-            self.image_predictor = SamPredictor(self.model)
-            self.video_predictor = None
-            self.mask_generator = SamAutomaticMaskGenerator(self.model)
-            self.version = "sam1"
+            try:
+                self.model = sam_model_registry["vit_h"](checkpoint=model_checkpoint_path)
+                self.model.to(device=self.device)
+                self.image_predictor = SamPredictor(self.model)
+                self.video_predictor = None
+                self.mask_generator = SamAutomaticMaskGenerator(self.model)
+                self.version = "sam1"
+            except Exception as e2:
+                print(f"Fallback to SAM1 failed: {e2}")
+                self.version = "error"
 
         # Состояние для интерактивной правки (image mode)
         self.current_logits = None
@@ -128,7 +144,7 @@ class SAM2Inference:
             )
         return obj_ids, mask_logits
 
-    async def propagate_in_video(
+    def propagate_in_video(
             self,
             start_frame_idx: int = 0,
             max_frame_num_to_track: Optional[int] = None,
@@ -165,7 +181,7 @@ class SAM2Inference:
 
     # --- UTILS ---
 
-    def mask_to_polygon(self, mask: np.ndarray, simplify_tolerance: float = 1.0) -> List[List[float]]:
+    def mask_to_polygon(self, mask: np.ndarray, simplify_tolerance: float = 2.5) -> List[List[float]]:
         contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         if len(contours) == 0: return []
         largest_contour = max(contours, key=cv2.contourArea)

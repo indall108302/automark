@@ -28,6 +28,7 @@ class ImageResponse(BaseModel):
     dataset_id: int
     original_filename: str
     stored_filename: str
+    file_path: str
     file_size: int
     width: Optional[int] = None
     height: Optional[int] = None

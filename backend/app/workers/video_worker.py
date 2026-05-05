@@ -30,10 +30,11 @@ async def process_video_async(
     max_frames: Optional[int] = None
 ):
     """Async implementation of video processing."""
-    session_manager = SessionManager()
-    session_manager.init_db()
+    from backend.app.db.session import sessionmanager
+    if sessionmanager.session_factory is None:
+        sessionmanager.init_db()
 
-    async with session_manager.session_factory() as session:
+    async with sessionmanager.session_factory() as session:
         # Check dataset
         dataset = await session.get(Dataset, dataset_id)
         if not dataset:
@@ -55,9 +56,9 @@ async def process_video_async(
             dataset.source_path = video_path
             await session.commit()
             
-            # Cleanup source video if needed (optional)
-            # if os.path.exists(video_path):
-            #     os.unlink(video_path)
+            # Cleanup source video
+            if os.path.exists(video_path):
+                os.unlink(video_path)
 
             return {
                 "status": "completed",

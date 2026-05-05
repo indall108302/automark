@@ -33,8 +33,8 @@
               Создан: {{ formatDate(ds.created_at) }}
             </div>
             <div class="flex gap-2">
-              <el-button size="small" @click="goToEditor(ds.id)">
-                Разметка
+              <el-button size="small" type="primary" plain @click="goToDetail(ds.id)">
+                Открыть
               </el-button>
               <el-button size="small" type="danger" plain @click="confirmDelete(ds)">
                 <el-icon><Delete /></el-icon>
@@ -68,11 +68,21 @@
         <el-form-item label="Описание">
           <el-input v-model="form.description" type="textarea" placeholder="Краткое описание данных..." />
         </el-form-item>
-        <el-form-item label="Тип данных">
-          <el-radio-group v-model="form.is_sequence">
-            <el-radio :label="false">Изображения</el-radio>
-            <el-radio :label="true">Видео-последовательность</el-radio>
-          </el-radio-group>
+        <el-form-item label="Архив (ZIP) или Видео (MP4)">
+          <el-upload
+            class="upload-demo"
+            drag
+            action="#"
+            :auto-upload="false"
+            :on-change="handleFileSelect"
+            :limit="1"
+            accept=".zip,.mp4,.avi,.mov"
+          >
+            <el-icon class="el-icon--upload"><upload-filled /></el-icon>
+            <div class="el-upload__text">
+              Перетащите файл сюда или <em>нажмите для загрузки</em>
+            </div>
+          </el-upload>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -86,7 +96,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { Plus, Delete } from '@element-plus/icons-vue'
+import { Plus, Delete, UploadFilled } from '@element-plus/icons-vue'
 import { datasetsAPI } from '@/api/datasets'
 import type { Dataset } from '@/types/dataset'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -101,8 +111,8 @@ const showCreateDialog = ref(false)
 const form = ref({
   name: '',
   description: '',
-  is_sequence: false
 })
+const selectedFile = ref<File | null>(null)
 
 async function loadDatasets() {
   try {
@@ -116,22 +126,33 @@ async function loadDatasets() {
 }
 
 function openCreateDialog() {
-  form.value = { name: '', description: '', is_sequence: false }
+  form.value = { name: '', description: '' }
+  selectedFile.value = null
   showCreateDialog.value = true
+}
+
+function handleFileSelect(file: any) {
+  selectedFile.value = file.raw
 }
 
 async function handleCreate() {
   if (!form.value.name) return ElMessage.warning('Укажите название')
+  if (!selectedFile.value) return ElMessage.warning('Выберите архив с изображениями или видео')
   
   try {
     creating.value = true
-    const newDs = await datasetsAPI.create(form.value)
-    ElMessage.success('Датасет создан')
+    const newDs = await datasetsAPI.createWithFile(
+      form.value.name,
+      form.value.description,
+      selectedFile.value
+    )
+    
+    ElMessage.success('Датасет создан и данные загружаются в фоне')
     showCreateDialog.value = false
     await loadDatasets()
     
-    // Если это видео, можно сразу предложить перейти к загрузке
-    router.push(`/datasets/${newDs.id}`)
+    // Сразу переходим в редактор
+    router.push(`/datasets/${newDs.id}/editor`)
   } catch (e) {
     ElMessage.error('Не удалось создать датасет')
   } finally {
@@ -154,8 +175,8 @@ async function confirmDelete(ds: Dataset) {
   }
 }
 
-function goToEditor(id: number) {
-  router.push(`/datasets/${id}/editor`)
+function goToDetail(id: number) {
+  router.push(`/datasets/${id}`)
 }
 
 function formatDate(dateStr: string) {

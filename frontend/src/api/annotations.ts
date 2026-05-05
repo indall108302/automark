@@ -8,7 +8,7 @@ export const annotationsAPI = {
 
   // Get annotations by dataset
   getByDataset: (datasetId: number, params?: any) =>
-    get<Annotation[]>(`/annotations/dataset/${datasetId}`, params),
+    get<Annotation[]>(`/annotations/datasets/${datasetId}/all`, params),
 
   // Get single annotation
   getById: (id: number) =>

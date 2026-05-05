@@ -50,7 +50,7 @@ const appVersion = config.appVersion
 const menuItems = [
   { path: '/', label: 'Home', icon: House },
   { path: '/datasets', label: 'Datasets', icon: FolderOpened },
-  { path: '/annotate', label: 'Annotate', icon: Edit },
+  { path: '/datasets', label: 'Разметка', icon: Edit },
   { path: '/tasks', label: 'Tasks', icon: Document },
   { path: '/analysis', label: 'Analysis', icon: Operation },
   { path: '/export', label: 'Export', icon: Download },
