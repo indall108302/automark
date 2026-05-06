@@ -11,6 +11,7 @@ from backend.app.services.storage_service import storage_service
 from backend.app.models.image import Image
 from backend.app.models.dataset import Dataset
 from backend.app.repositories.image import ImageRepository
+from backend.app.repositories.dataset import DatasetRepository
 
 
 class VideoService:
@@ -31,6 +32,16 @@ class VideoService:
         Extract frames from video and save them as images in a dataset.
         Returns the number of frames extracted.
         """
+        # Get dataset info for naming
+        dataset_repo = DatasetRepository(Dataset, self.session)
+        dataset = await dataset_repo.get(dataset_id)
+        dataset_name = dataset.name if dataset else f"dataset_{dataset_id}"
+        
+        # Simple slugify
+        import re
+        slug_name = re.sub(r'[^\w\s-]', '', dataset_name).strip().lower()
+        slug_name = re.sub(r'[-\s]+', '_', slug_name)
+
         cap = cv2.VideoCapture(video_path)
         if not cap.isOpened():
             raise ValueError(f"Could not open video file: {video_path}")
@@ -46,9 +57,6 @@ class VideoService:
         count = 0
         frame_idx = 0
         
-        # Create a temporary directory for frames if needed, or save directly
-        # SAM2 needs sequential naming
-        
         try:
             while True:
                 ret, frame = cap.read()
@@ -56,11 +64,9 @@ class VideoService:
                     break
                 
                 if frame_idx % step == 0:
-                    # Generate filename: 000001.jpg
+                    # Generate filename: ProjectName_000001.jpg
                     filename = f"{count:06d}.jpg"
-                    
-                    # Convert BGR to RGB (OpenCV uses BGR)
-                    # Actually cv2.imencode/imwrite uses BGR
+                    unique_stored_name = f"{slug_name}_{count:06d}.jpg"
                     
                     # Encode frame to memory
                     is_success, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
@@ -68,18 +74,13 @@ class VideoService:
                         continue
                     
                     # Save to storage (S3 or Local)
-                    # Use a mock UploadFile-like object or just bytes
-                    # I'll update StorageService to accept bytes directly
-                    
-                    # For now, let's use a temporary file to interface with existing save_image
                     with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
                         tmp.write(buffer.tobytes())
                         tmp_path = tmp.name
                     
                     # Update storage_service to save this
-                    # We need a wrapper for storage_service.save_image that takes a file path
                     stored_filename, relative_path, file_size = await self._save_extracted_frame(
-                        tmp_path, filename, dataset_id
+                        tmp_path, filename, dataset_id, unique_stored_name
                     )
                     
                     # Cleanup tmp
@@ -112,7 +113,7 @@ class VideoService:
         finally:
             cap.release()
 
-    async def _save_extracted_frame(self, file_path: str, filename: str, dataset_id: int):
+    async def _save_extracted_frame(self, file_path: str, filename: str, dataset_id: int, unique_stored_name: str):
         """Helper to save a frame from a local file to storage."""
         # This is a bit inefficient but works with current storage_service
         # Ideally storage_service should have a save_data(bytes, ...) method
@@ -132,4 +133,4 @@ class VideoService:
             headers={"content-type": "image/jpeg"}
         )
         
-        return await storage_service.save_image(dummy_file, dataset_id, unique_filename=filename)
+        return await storage_service.save_image(dummy_file, dataset_id, unique_filename=unique_stored_name)

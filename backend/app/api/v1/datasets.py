@@ -41,13 +41,18 @@ async def create_dataset_with_file(
 ):
     """Create dataset and upload archive or video."""
     # Determine type
+    filename = file.filename.lower()
     is_video = False
     content_type = file.content_type
     
+    video_extensions = (".mp4", ".avi", ".mov", ".mkv", ".webm", ".mpeg", ".mpg")
+    
     if content_type and content_type.startswith("video/"):
         is_video = True
-    elif file.filename.endswith((".mp4", ".avi", ".mov")):
+    elif filename.endswith(video_extensions):
         is_video = True
+        
+    print(f"DEBUG: Uploaded file {file.filename}, content_type: {content_type}, is_video: {is_video}")
         
     dataset_in = DatasetCreate(
         name=name,
@@ -63,24 +68,29 @@ async def create_dataset_with_file(
     tmp_dir = Path(settings.STORAGE_PATH) / "tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     
-    suffix = os.path.splitext(file.filename)[1]
+    suffix = os.path.splitext(file.filename)[1].lower()
     tmp_path = str(tmp_dir / f"{uuid.uuid4()}{suffix}")
     
     with open(tmp_path, "wb") as f:
         shutil.copyfileobj(file.file, f)
 
     if is_video:
-        # Trigger celery
+        print(f"DEBUG: Starting video processing task for dataset {dataset.id}")
         from backend.app.workers.video_worker import process_video_task
         process_video_task.delay(dataset.id, tmp_path)
+    elif filename.endswith(".zip") or content_type == "application/zip":
+        print(f"DEBUG: Starting ZIP processing task for dataset {dataset.id}")
+        background_tasks.add_task(process_zip_archive, dataset.id, tmp_path)
     else:
-        # Process ZIP archive synchronously
-        if file.filename.endswith(".zip") or content_type == "application/zip":
-            # Better to do this in a background task or right now if small
-            background_tasks.add_task(process_zip_archive, dataset.id, tmp_path)
-        else:
-            # Maybe just a single image? We ignore for now or handle it
-            pass
+        # If unknown type, cleanup and error
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        # We already created the dataset, maybe we should delete it? 
+        # For now just error out so the user knows
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported file type: {file.filename}. Please upload a Video or a ZIP archive."
+        )
 
     return dataset
 

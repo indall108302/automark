@@ -4,11 +4,11 @@ import urllib.request
 from pathlib import Path
 
 # Устанавливаем переменные окружения ДО импорта модулей приложения
-os.environ["POSTGRES_USER"] = "user"
-os.environ["POSTGRES_PASSWORD"] = "password"
-os.environ["POSTGRES_HOST"] = "localhost"
-os.environ["POSTGRES_DB"] = "db"
-os.environ["SECRET_KEY"] = "dev_secret_key_123"
+os.environ["POSTGRES_USER"] = os.environ.get("POSTGRES_USER", "user")
+os.environ["POSTGRES_PASSWORD"] = os.environ.get("POSTGRES_PASSWORD", "password")
+os.environ["POSTGRES_HOST"] = os.environ.get("POSTGRES_HOST", "localhost")
+os.environ["POSTGRES_DB"] = os.environ.get("POSTGRES_DB", "db")
+os.environ["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev_secret_key_123")
 
 # Теперь можно импортировать
 from backend.app.db.session import SessionManager

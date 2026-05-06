@@ -3,6 +3,7 @@ import { ref, onMounted, computed, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
 import { imagesAPI } from '@/api/images';
 import { labelsAPI } from '@/api/labels';
+import { datasetsAPI } from '@/api/datasets';
 import { mlApi } from '@/api/ml';
 import { annotationsAPI } from '@/api/annotations';
 import type { Annotation } from '@/types/annotation';
@@ -27,9 +28,12 @@ const labels = ref<any[]>([]);
 const selectedLabelId = ref<number | null>(null);
 const loading = ref(false);
 
+const dataset = ref<any>(null);
 const savedAnnotations = ref<Annotation[]>([]);
 const currentMode = ref<'sam2' | 'box' | 'edit'>('sam2');
 const selectedAnnotationId = ref<number | null>(null);
+
+const isSequence = computed(() => dataset.value?.is_sequence || false);
 
 // Box drawing state
 const isDrawingBox = ref(false);
@@ -70,6 +74,9 @@ onUnmounted(() => {
 async function loadInitialData() {
   try {
     loading.value = true;
+    // Load dataset metadata
+    dataset.value = await datasetsAPI.getById(datasetId);
+    
     // Load images
     const imagesRes = await imagesAPI.getByDataset(datasetId);
     images.value = imagesRes;
@@ -84,8 +91,9 @@ async function loadInitialData() {
     if (images.value.length > 0) {
       loadImage(images.value[0].file_path, images.value[0].id);
     } else {
-      // If empty, maybe it's still processing video? Poll for a bit
+      // If empty, poll for dataset metadata too
       const pollInterval = setInterval(async () => {
+        dataset.value = await datasetsAPI.getById(datasetId);
         const freshImages = await imagesAPI.getByDataset(datasetId);
         if (freshImages.length > 0) {
           images.value = freshImages;
@@ -93,7 +101,6 @@ async function loadInitialData() {
           clearInterval(pollInterval);
         }
       }, 3000);
-      // Clean up interval on unmount
       onUnmounted(() => clearInterval(pollInterval));
     }
   } catch (err) {
@@ -224,8 +231,14 @@ async function getPrediction() {
 }
 
 async function saveAnnotation() {
-  if (polygon.value.length === 0 || !selectedLabelId.value) return;
+  if (polygon.value.length === 0) return;
   
+  if (!selectedLabelId.value) {
+    ElMessage.info('Пожалуйста, укажите название класса для нового объекта');
+    openNewLabelDialog(true); // true means it's part of an auto-save flow
+    return;
+  }
+
   try {
     const newAnnot = await annotationsAPI.create({
       image_id: currentImage.value.id,
@@ -236,14 +249,26 @@ async function saveAnnotation() {
     savedAnnotations.value.push(newAnnot);
     currentImage.value.is_annotated = true;
     ElMessage.success('Сохранено');
-    clearPoints();
+    
+    // Don't clear points if we might want to track them immediately
+    if (!isSequence.value) {
+      clearPoints();
+    }
   } catch (err) {
     ElMessage.error('Не удалось сохранить');
   }
 }
 
-async function saveBoxAnnotation(geom: {x:number, y:number, width:number, height:number}) {
-  if (!selectedLabelId.value) return;
+const pendingBoxGeom = ref<any>(null);
+
+async function saveBoxAnnotation(geom: any) {
+  if (!selectedLabelId.value) {
+    pendingBoxGeom.value = geom;
+    ElMessage.info('Пожалуйста, укажите название класса для нового бокса');
+    openNewLabelDialog(true);
+    return;
+  }
+  
   try {
     const newAnnot = await annotationsAPI.create({
       image_id: currentImage.value.id,
@@ -254,6 +279,7 @@ async function saveBoxAnnotation(geom: {x:number, y:number, width:number, height
     savedAnnotations.value.push(newAnnot);
     currentImage.value.is_annotated = true;
     ElMessage.success('Box saved');
+    pendingBoxGeom.value = null;
   } catch (err) {
     ElMessage.error('Failed to save box');
   }
@@ -304,20 +330,57 @@ function getLabelColor(labelId: number | undefined) {
 }
 
 async function startTracking() {
-  if (polygon.value.length === 0) return ElMessage.warning('Сначала разметьте объект на текущем кадре');
+  let trackingPrompts = [];
+  
+  // 1. Check for temporary points (active SAM2 session)
+  if (points.value.length > 0) {
+    trackingPrompts.push({
+      frame_idx: currentImageIndex.value,
+      points: points.value.map(p => [p.x, p.y]),
+      labels: points.value.map(p => p.label)
+    });
+  } 
+  // 2. If no points, check for selected annotation
+  else if (selectedAnnotationId.value) {
+    const annot = savedAnnotations.value.find(a => a.id === selectedAnnotationId.value);
+    if (annot) {
+      if (annot.type === 'bbox') {
+        const geom = annot.geometry as any;
+        trackingPrompts.push({
+          frame_idx: currentImageIndex.value,
+          box: [geom.x, geom.y, geom.x + geom.width, geom.y + geom.height]
+        });
+      } else if (annot.type === 'polygon') {
+        const geom = annot.geometry as any;
+        // For polygon, we can use it as a mask or take its bounds as a box
+        // Current backend track API is better with points/boxes
+        // Let's take the bounding box of the polygon as a fallback
+        const pts = geom.points;
+        const xs = pts.map((p: any) => p[0]);
+        const ys = pts.map((p: any) => p[1]);
+        trackingPrompts.push({
+          frame_idx: currentImageIndex.value,
+          box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+        });
+      }
+    }
+  }
+
+  if (trackingPrompts.length === 0) {
+    return ElMessage.warning('Сначала разметьте объект (точками SAM2 или выберите существующий Box)');
+  }
   
   try {
     isTracking.value = true;
     await mlApi.track({
       dataset_id: datasetId,
       model_id: 1, 
-      prompts: [{
-        frame_idx: currentImageIndex.value,
-        points: points.value.map(p => [p.x, p.y]),
-        labels: points.value.map(p => p.label)
-      }]
+      prompts: trackingPrompts
     });
     ElMessage.success('Задача трекинга запущена в фоне');
+    
+    // Optionally clear points after starting track
+    clearPoints();
   } catch (err) {
     ElMessage.error('Ошибка запуска трекинга');
   } finally {
@@ -359,26 +422,38 @@ function handleKeyDown(e: KeyboardEvent) {
 }
 // Label Management
 const showLabelDialog = ref(false);
+const isAutoFlow = ref(false);
 const labelForm = ref({ name: '', color: '#409EFF' });
 const predefineColors = ['#ff4500', '#ff8c00', '#ffd700', '#90ee90', '#00ced1', '#1e90ff', '#c71585', '#409EFF', '#67C23A', '#E6A23C', '#F56C6C'];
 
-function openNewLabelDialog() {
+function openNewLabelDialog(autoFlow = false) {
   labelForm.value = { name: '', color: '#409EFF' };
+  isAutoFlow.value = autoFlow;
   showLabelDialog.value = true;
 }
 
 async function handleCreateLabel() {
   if (!labelForm.value.name) return ElMessage.warning('Введите название класса');
   try {
-    await labelsAPI.create({
+    const newLabel = await labelsAPI.create({
       ...labelForm.value,
       dataset_id: datasetId
     });
     ElMessage.success('Класс добавлен');
     showLabelDialog.value = false;
     labels.value = await labelsAPI.getByDataset(datasetId);
-    if (labels.value.length === 1 || !selectedLabelId.value) {
-      selectedLabelId.value = labels.value[labels.value.length - 1].id;
+    
+    // Select the newly created label
+    selectedLabelId.value = newLabel.id;
+
+    // If we were in the middle of saving, trigger save again
+    if (isAutoFlow.value) {
+      isAutoFlow.value = false;
+      if (polygon.value.length > 0) {
+        saveAnnotation();
+      } else if (pendingBoxGeom.value) {
+        saveBoxAnnotation(pendingBoxGeom.value);
+      }
     }
   } catch (e) {
     ElMessage.error('Ошибка при создании класса');
@@ -388,30 +463,24 @@ async function handleCreateLabel() {
 
 <template>
   <div class="editor-layout" v-loading="loading">
-    <!-- Left Sidebar: Frames & Tools -->
-    <div class="sidebar left-sidebar">
-      <div class="sidebar-header">
-        <el-button :icon="Back" circle @click="$router.push('/datasets')" />
-        <span class="ml-2 font-bold">Кадры</span>
-      </div>
-      
-      <div class="image-list">
-        <div 
-          v-for="(img, idx) in images" 
-          :key="img.id"
-          :class="['image-item', { active: idx === currentImageIndex }]"
-          @click="currentImageIndex = idx; loadImage(img.file_path, img.id)"
-        >
-          <div class="flex justify-between items-center w-full">
-            <span class="truncate">#{{ idx + 1 }} {{ img.original_filename }}</span>
-            <el-icon v-if="img.is_annotated" color="#67C23A"><Check /></el-icon>
-          </div>
-        </div>
-      </div>
-    </div>
+    <!-- Left Sidebar Removed as per request -->
     
     <!-- Central Canvas Area -->
     <div class="main-workarea">
+      <div class="workarea-header">
+        <div class="flex items-center justify-between w-full px-5 py-2">
+          <div class="flex items-center">
+            <el-button :icon="Back" circle class="mr-4" @click="$router.push('/datasets')" />
+            <h1 class="text-lg font-bold mr-3">{{ dataset?.name || 'Загрузка...' }}</h1>
+            <el-tag :type="isSequence ? 'warning' : 'success'" size="small">
+              {{ isSequence ? 'Видео' : 'Картинки' }}
+            </el-tag>
+          </div>
+          <div class="text-xs text-gray-400" v-if="currentImage">
+            Кадр: {{ currentImageIndex + 1 }} / {{ images.length }} | {{ currentImage.original_filename }}
+          </div>
+        </div>
+      </div>
       <div class="canvas-toolbar">
         <el-radio-group v-model="currentMode" size="small">
           <el-radio-button label="sam2">SAM2</el-radio-button>
@@ -432,8 +501,26 @@ async function handleCreateLabel() {
           <el-button v-if="currentMode === 'edit'" type="danger" size="small" :icon="Delete" :disabled="!selectedAnnotationId" @click="deleteSelectedAnnotation">Удалить</el-button>
           <el-button type="info" size="small" :icon="Delete" @click="clearPoints">Сброс точек</el-button>
           <el-button v-if="currentMode === 'sam2'" type="success" size="small" :icon="Check" @click="saveAnnotation">Сохранить SAM2</el-button>
-          <el-button type="warning" size="small" :icon="VideoPlay" @click="startTracking" :loading="isTracking" v-if="currentMode === 'sam2'">
+          
+          <el-button 
+            v-if="isSequence && currentMode === 'sam2'" 
+            type="warning" 
+            size="small" 
+            :icon="VideoPlay" 
+            @click="startTracking" 
+            :loading="isTracking"
+          >
             Track Object
+          </el-button>
+          
+          <el-button 
+            v-if="!isSequence" 
+            type="primary" 
+            size="small" 
+            :icon="Operation" 
+            @click="$router.push('/analysis')"
+          >
+            AI Анализ
           </el-button>
         </div>
       </div>
@@ -551,48 +638,92 @@ async function handleCreateLabel() {
 
     <!-- Right Sidebar: Labels & Objects -->
     <div class="sidebar right-sidebar">
-      <h3 class="mb-4 flex items-center">
-        <el-icon class="mr-2"><Operation /></el-icon> Классы
-      </h3>
-      
-      <div class="labels-list">
-        <div 
-          v-for="label in labels" 
-          :key="label.id"
-          :class="['label-item', { selected: selectedLabelId === label.id }]"
-          @click="selectedLabelId = label.id"
-        >
-          <div class="color-dot" :style="{ backgroundColor: label.color }"></div>
-          <span>{{ label.name }}</span>
+      <div class="sidebar-section mb-6">
+        <h3 class="section-title">
+          <el-icon class="mr-2"><Collection /></el-icon> Объекты ({{ savedAnnotations.length }})
+        </h3>
+        <div class="objects-list custom-scrollbar">
+          <div 
+            v-for="annot in savedAnnotations" 
+            :key="annot.id"
+            :class="['object-item', { selected: selectedAnnotationId === annot.id }]"
+            @click="selectedAnnotationId = annot.id; currentMode = 'edit'"
+          >
+            <div class="flex items-center justify-between w-full">
+              <div class="flex items-center overflow-hidden">
+                <div class="color-dot mr-2" :style="{ backgroundColor: getLabelColor(annot.label_id) }"></div>
+                <span class="truncate text-xs">{{ labels.find(l => l.id === annot.label_id)?.name || 'Нет класса' }}</span>
+              </div>
+              <div class="flex gap-1">
+                <span class="text-[10px] text-gray-500 uppercase">{{ annot.type }}</span>
+                <el-button 
+                  type="danger" 
+                  link 
+                  size="small" 
+                  class="ml-1 px-0" 
+                  @click.stop="selectedAnnotationId = annot.id; deleteSelectedAnnotation()"
+                >
+                  <el-icon><Delete /></el-icon>
+                </el-button>
+              </div>
+            </div>
+          </div>
+          <div v-if="savedAnnotations.length === 0" class="text-center py-4 text-gray-500 text-xs">
+            Нет объектов на кадре
+          </div>
         </div>
-        
-        <el-button class="mt-4 w-full" size="small" plain @click="openNewLabelDialog">
-          + Добавить класс
-        </el-button>
+      </div>
+
+      <div class="sidebar-section">
+        <h3 class="section-title">
+          <el-icon class="mr-2"><Operation /></el-icon> Классы
+        </h3>
+        <div class="labels-list custom-scrollbar">
+          <div 
+            v-for="label in labels" 
+            :key="label.id"
+            :class="['label-item', { selected: selectedLabelId === label.id }]"
+            @click="selectedLabelId = label.id"
+          >
+            <div class="color-dot" :style="{ backgroundColor: label.color }"></div>
+            <span>{{ label.name }}</span>
+          </div>
+          
+          <el-button class="mt-3 w-full" size="small" plain @click="openNewLabelDialog(false)">
+            + Добавить класс
+          </el-button>
+        </div>
       </div>
       
-      <div class="shortcut-info mt-auto">
+      <div class="shortcut-info mt-auto pt-4 border-t border-gray-800">
         <p class="text-xs text-gray-500 mb-2"><b>Горячие клавиши:</b></p>
-        <p class="text-xs text-gray-500">A / D - Навигация по кадрам</p>
-        <p class="text-xs text-gray-500">ESC - Сброс / Снятие выделения</p>
-        <p class="text-xs text-gray-500">Del - Удалить аннотацию</p>
-        <p class="text-xs text-gray-500">Q / W - Тип точки SAM2 (+/-)</p>
+        <p class="text-xs text-gray-400">A / D - Навигация (Кадры)</p>
+        <p class="text-xs text-gray-400">ESC - Сброс / Снятие выделения</p>
+        <p class="text-xs text-gray-400">Del - Удалить аннотацию</p>
+        <p class="text-xs text-gray-400">Q / W - Тип точки SAM2 (+/-)</p>
       </div>
     </div>
 
     <!-- New Label Dialog -->
-    <el-dialog v-model="showLabelDialog" title="Добавить класс" width="400px">
-      <el-form :model="labelForm" label-position="top">
+    <el-dialog 
+      v-model="showLabelDialog" 
+      title="Добавить класс" 
+      width="400px"
+      :show-close="!isAutoFlow"
+      :close-on-click-modal="!isAutoFlow"
+      :close-on-press-escape="!isAutoFlow"
+    >
+      <el-form :model="labelForm" label-position="top" @submit.prevent="handleCreateLabel">
         <el-form-item label="Название класса" required>
-          <el-input v-model="labelForm.name" placeholder="Напр. Машина, Пешеход..." />
+          <el-input v-model="labelForm.name" placeholder="Напр. Машина, Пешеход..." autofocus />
         </el-form-item>
         <el-form-item label="Цвет">
           <el-color-picker v-model="labelForm.color" :predefine="predefineColors" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="showLabelDialog = false">Отмена</el-button>
-        <el-button type="primary" @click="handleCreateLabel">Создать</el-button>
+        <el-button v-if="!isAutoFlow" @click="showLabelDialog = false">Отмена</el-button>
+        <el-button type="primary" @click="handleCreateLabel">Создать и Сохранить</el-button>
       </template>
     </el-dialog>
   </div>
@@ -608,58 +739,84 @@ async function handleCreateLabel() {
 }
 
 .sidebar {
-  width: 250px;
-  background: #1a1a1a;
+  width: 280px;
+  background: #141414;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border-color: #222;
+}
+
+.right-sidebar { 
+  border-left: 1px solid #222; 
+}
+
+.sidebar-section {
   padding: 15px;
   display: flex;
   flex-direction: column;
-  border-color: #333;
+  max-height: 45%;
 }
 
-.left-sidebar { border-right: 1px solid #333; }
-.right-sidebar { border-left: 1px solid #333; }
-
-.sidebar-header {
+.section-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #888;
+  text-transform: uppercase;
+  margin-bottom: 12px;
   display: flex;
   align-items: center;
-  margin-bottom: 20px;
 }
 
-.image-list {
-  flex: 1;
+.custom-scrollbar {
   overflow-y: auto;
-}
-
-.image-item {
-  padding: 10px;
-  border-radius: 6px;
-  margin-bottom: 4px;
-  cursor: pointer;
-  background: #252525;
-  font-size: 0.85rem;
-  transition: all 0.2s;
-}
-
-.image-item:hover { background: #333; }
-.image-item.active {
-  background: rgba(64, 158, 255, 0.2);
-  border: 1px solid #409eff;
-}
-
-.main-workarea {
   flex: 1;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 4px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #333;
+  border-radius: 2px;
+}
+
+.objects-list, .labels-list {
   display: flex;
   flex-direction: column;
-  position: relative;
+  gap: 4px;
 }
 
-.canvas-toolbar {
-  height: 50px;
-  background: #1a1a1a;
+.object-item, .label-item {
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: #1d1d1d;
+  cursor: pointer;
+  transition: all 0.2s;
   display: flex;
   align-items: center;
-  padding: 0 20px;
-  border-bottom: 1px solid #333;
+}
+
+.object-item:hover, .label-item:hover {
+  background: #2a2a2a;
+}
+
+.object-item.selected, .label-item.selected {
+  background: rgba(64, 158, 255, 0.15);
+  border: 1px solid rgba(64, 158, 255, 0.4);
+}
+
+.color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.shortcut-info {
+  padding: 15px;
+  background: #111;
 }
 
 .canvas-container {
@@ -674,29 +831,5 @@ async function handleCreateLabel() {
     linear-gradient(-45deg, transparent 75%, #1d1d1d 75%);
   background-size: 20px 20px;
   background-position: 0 0, 0 10px, 10px 10px, 10px 0;
-}
-
-.label-item {
-  display: flex;
-  align-items: center;
-  padding: 8px 12px;
-  border-radius: 6px;
-  margin-bottom: 6px;
-  background: #252525;
-  cursor: pointer;
-  border: 1px solid transparent;
-}
-
-.label-item:hover { background: #333; }
-.label-item.selected {
-  background: rgba(103, 194, 58, 0.1);
-  border-color: #67c23a;
-}
-
-.color-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 2px;
-  margin-right: 10px;
 }
 </style>
