@@ -1,5 +1,6 @@
 from typing import List, Optional
 from pathlib import Path
+from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.repositories.export import ExportJobRepository
@@ -166,9 +167,8 @@ class ExportService:
             celery_app.control.revoke(job.celery_task_id, terminate=True)
 
         # Update job status
-        from datetime import datetime
         job.status = ExportStatus.CANCELLED
-        job.completed_at = datetime.utcnow()
+        job.completed_at = datetime.now(timezone.utc)
         await self.export_repo.session.commit()
 
         return True

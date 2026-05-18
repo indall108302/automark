@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from datetime import datetime
 from typing import Optional, List, Dict, Any
 from enum import Enum
@@ -15,6 +15,8 @@ class AnalysisJobStatus(str, Enum):
 
 class AutoAnnotateRequest(BaseModel):
     """Request for automatic annotation."""
+    model_config = ConfigDict(protected_namespaces=())
+    
     model_id: int = Field(..., description="ML model ID to use")
     dataset_id: Optional[int] = Field(None, description="Dataset to annotate (mutually exclusive with task_id)")
     task_id: Optional[int] = Field(None, description="Task to annotate (mutually exclusive with dataset_id)")
@@ -43,6 +45,8 @@ class AutoAnnotateRequest(BaseModel):
 
 class AnalysisJobCreate(BaseModel):
     """Schema for creating analysis job."""
+    model_config = ConfigDict(protected_namespaces=())
+    
     job_type: str
     model_id: Optional[int] = None
     dataset_id: Optional[int] = None
@@ -52,6 +56,8 @@ class AnalysisJobCreate(BaseModel):
 
 class AnalysisJobResponse(BaseModel):
     """Schema for analysis job response."""
+    model_config = ConfigDict(from_attributes=True, protected_namespaces=())
+    
     id: int
     job_type: str
     status: AnalysisJobStatus
@@ -65,12 +71,11 @@ class AnalysisJobResponse(BaseModel):
     failed_items: int
     results: Dict[str, Any]
     error_message: Optional[str] = None
+    current_action: Optional[str] = None
     celery_task_id: Optional[str] = None
     created_at: datetime
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
-
-    model_config = {"from_attributes": True}
 
 
 class AnalysisJobProgress(BaseModel):
@@ -81,3 +86,4 @@ class AnalysisJobProgress(BaseModel):
     processed_items: int
     total_items: int
     estimated_time_remaining: Optional[int] = None  # seconds
+    current_action: Optional[str] = None

@@ -95,6 +95,7 @@ class AnalysisJob(Base):
     processed_items = Column(Integer, default=0, nullable=False)
     successful_items = Column(Integer, default=0, nullable=False)
     failed_items = Column(Integer, default=0, nullable=False)
+    current_action = Column(String(255), nullable=True)  # e.g. "Loading frames", "Running SAM2"
 
     # Results
     results = Column(JSONB, nullable=True, default={})

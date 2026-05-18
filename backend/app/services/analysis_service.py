@@ -169,9 +169,15 @@ class AnalysisService:
         # Estimate time remaining
         estimated_time = None
         if job.status == AnalysisJobStatus.RUNNING and job.processed_items > 0:
-            from datetime import datetime
-            elapsed = (datetime.utcnow() - job.started_at).total_seconds()
-            rate = job.processed_items / elapsed
+            from datetime import datetime, timezone
+            now = datetime.now(timezone.utc)
+            # Ensure job.started_at is also aware or both are naive
+            started_at = job.started_at
+            if started_at.tzinfo is None:
+                started_at = started_at.replace(tzinfo=timezone.utc)
+            
+            elapsed = (now - started_at).total_seconds()
+            rate = job.processed_items / elapsed if elapsed > 0 else 0
             remaining_items = job.total_items - job.processed_items
             estimated_time = int(remaining_items / rate) if rate > 0 else None
 
@@ -181,7 +187,8 @@ class AnalysisService:
             progress_percentage=round(progress, 2),
             processed_items=job.processed_items,
             total_items=job.total_items,
-            estimated_time_remaining=estimated_time
+            estimated_time_remaining=estimated_time,
+            current_action=job.current_action
         )
 
     async def get_jobs(
@@ -211,8 +218,8 @@ class AnalysisService:
 
         # Update job status
         job.status = AnalysisJobStatus.CANCELLED
-        from datetime import datetime
-        job.completed_at = datetime.utcnow()
+        from datetime import datetime, timezone
+        job.completed_at = datetime.now(timezone.utc)
         await self.job_repo.session.commit()
 
         return True

@@ -118,34 +118,45 @@ class YOLOConverter:
     ) -> str:
         """
         Convert single annotation to YOLO format.
-
-        YOLO format: <class_id> <x_center> <y_center> <width> <height>
+        Supports both Detection (bbox) and Segmentation (polygon).
         All coordinates normalized to [0, 1]
         """
-        if annotation["type"] != "bbox":
-            return None
-
-        geom = annotation["geometry"]
         label_id = annotation["label_id"]
-
         if label_id not in label_id_to_class:
             return None
 
         class_id = label_id_to_class[label_id]
+        
+        if annotation["type"] == "bbox":
+            # YOLO format: <class_id> <x_center> <y_center> <width> <height>
+            geom = annotation["geometry"]
+            x = geom["x"]
+            y = geom["y"]
+            w = geom["width"]
+            h = geom["height"]
 
-        # Convert to YOLO format (normalized center coordinates)
-        x = geom["x"]
-        y = geom["y"]
-        w = geom["width"]
-        h = geom["height"]
+            x_center = (x + w / 2) / image_width
+            y_center = (y + h / 2) / image_height
+            norm_width = w / image_width
+            norm_height = h / image_height
 
-        x_center = (x + w / 2) / image_width
-        y_center = (y + h / 2) / image_height
-        norm_width = w / image_width
-        norm_height = h / image_height
+            return f"{class_id} {x_center:.6f} {y_center:.6f} {norm_width:.6f} {norm_height:.6f}"
+            
+        elif annotation["type"] == "polygon":
+            # YOLO Segmentation format: <class_id> <x1> <y1> <x2> <y2> ... <xn> <yn>
+            points = annotation["geometry"]["points"]
+            if not points:
+                return None
+                
+            coords = []
+            for pt in points:
+                nx = pt[0] / image_width
+                ny = pt[1] / image_height
+                coords.append(f"{nx:.6f} {ny:.6f}")
+            
+            return f"{class_id} {' '.join(coords)}"
 
-        return f"{class_id} {x_center:.6f} {y_center:.6f} {norm_width:.6f} {norm_height:.6f}"
-
+        return None
     @staticmethod
     def create_yaml_config(
             class_names: List[str],

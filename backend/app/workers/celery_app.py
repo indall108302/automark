@@ -11,6 +11,7 @@ celery_app = Celery(
         "backend.app.workers.export_worker",
         "backend.app.workers.maintenance_worker",
         "backend.app.workers.video_worker",
+        "backend.app.workers.training_worker",
     ]
 )
 
@@ -21,8 +22,8 @@ celery_app.conf.update(
     timezone='UTC',
     enable_utc=True,
     task_track_started=True,
-    task_time_limit=3600,  # 1 hour
-    task_soft_time_limit=3300,  # 55 minutes
+    task_time_limit=43200,  # 12 hours
+    task_soft_time_limit=42000,  # ~11.5 hours
 
     beat_schedule={
         'cleanup-old-exports': {

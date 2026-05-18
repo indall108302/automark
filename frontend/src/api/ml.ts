@@ -34,10 +34,12 @@ export interface TrackRequest {
   max_frame_num_to_track?: number;
 }
 
+import { post } from './client';
+
 export const mlApi = {
   predict: (data: PredictRequest) => 
-    apiClient.post<PredictResponse>('/ml/predict', data),
+    post<PredictResponse>('/ml/predict', data),
     
   track: (data: TrackRequest) => 
-    apiClient.post<{ job_id: string; message: string }>('/ml/track', data),
+    post<{ job_id: number; message: string }>('/ml/track', data),
 };

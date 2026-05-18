@@ -5,7 +5,7 @@ import { ElMessage } from 'element-plus'
 // Create axios instance
 export const apiClient = axios.create({
   baseURL: config.apiBaseUrl,
-  timeout: 30000,
+  timeout: 60000,
   headers: {
     'Content-Type': 'application/json',
   },

@@ -105,7 +105,7 @@ async def delete_annotation(
 async def get_dataset_annotations(
     dataset_id: int,
     skip: int = Query(0, ge=0),
-    limit: int = Query(100, ge=1, le=1000),
+    limit: int = Query(10000, ge=1, le=10000),
     db: AsyncSession = Depends(get_db),
 ):
     """Get all annotations for a datasets."""

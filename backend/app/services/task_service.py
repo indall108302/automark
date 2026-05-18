@@ -1,5 +1,5 @@
 from typing import List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.repositories.task import TaskRepository, TaskAssignmentRepository, TaskImageRepository
@@ -123,9 +123,9 @@ class TaskService:
         # Handle status transitions
         if task_in.status:
             if task_in.status == TaskStatus.IN_PROGRESS and not task.started_at:
-                task.started_at = datetime.utcnow()
+                task.started_at = datetime.now(timezone.utc)
             elif task_in.status == TaskStatus.COMPLETED and not task.completed_at:
-                task.completed_at = datetime.utcnow()
+                task.completed_at = datetime.now(timezone.utc)
 
         updated_task = await self.task_repo.update(
             task, task_in.model_dump(exclude_unset=True)
@@ -161,7 +161,7 @@ class TaskService:
         # Update task status if it's new
         if task.status == TaskStatus.NEW:
             task.status = TaskStatus.IN_PROGRESS
-            task.started_at = datetime.utcnow()
+            task.started_at = datetime.now(timezone.utc)
             await self.task_repo.session.commit()
 
         return TaskAssignmentResponse.model_validate(assignment)

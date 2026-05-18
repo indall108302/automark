@@ -37,9 +37,11 @@ class SessionManager:
         )
 
     async def close(self) -> None:
-        """Dispose of the database engine."""
+        """Dispose of the database engine and reset factory."""
         if self.engine:
             await self.engine.dispose()
+            self.engine = None
+            self.session_factory = None
 
     async def get_session(self) -> AsyncGenerator[AsyncSession, None]:
         """Yield a database session."""

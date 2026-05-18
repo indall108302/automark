@@ -87,14 +87,45 @@ async def start_video_tracking(
     """
     Start asynchronous video tracking across a dataset sequence.
     """
-    # This will trigger a Celery task similar to auto-annotate but for tracking
     from backend.app.workers.analysis_worker import auto_annotate_task
+    from backend.app.repositories.image import ImageRepository
+    from backend.app.repositories.ml_model import AnalysisJobRepository
+    from backend.app.models.ml_model import AnalysisJob, AnalysisJobStatus
     
-    # We use our refined Analysis Worker with tracking mode
+    # 1. Get ALL images for this dataset to ensure indices match frame numbers
+    image_repo = ImageRepository(Image, db)
+    all_images = await image_repo.get_by_dataset(request.dataset_id, limit=50000)
+    
+    if not all_images:
+        raise HTTPException(status_code=400, detail="Dataset is empty")
+        
+    # Sort images exactly as the worker and UI do
+    all_images = sorted(all_images, key=lambda x: x.original_filename)
+    image_ids = [img.id for img in all_images]
+    
+    # Validate start_frame_idx
+    if request.start_frame_idx >= len(image_ids):
+        raise HTTPException(status_code=400, detail="start_frame_idx out of range")
+    
+    # 2. Create AnalysisJob
+    actual_track_count = request.max_frame_num_to_track or (len(image_ids) - request.start_frame_idx)
+    
+    job_repo = AnalysisJobRepository(AnalysisJob, db)
+    job_data = {
+        "job_type": "tracking",
+        "status": AnalysisJobStatus.PENDING,
+        "model_id": request.model_id,
+        "dataset_id": request.dataset_id,
+        "parameters": request.model_dump(),
+        "total_items": actual_track_count
+    }
+    job = await job_repo.create(job_data)
+    
+    # 3. Trigger Celery Task
     task = auto_annotate_task.delay(
-        job_id=0, # Need to create a real Job record here in production
+        job_id=job.id,
         model_id=request.model_id,
-        image_ids=[], # Should be resolved from dataset_id
+        image_ids=image_ids,
         parameters={
             "mode": "tracking",
             "prompts": request.prompts,
@@ -103,7 +134,11 @@ async def start_video_tracking(
         }
     )
     
+    # 4. Save Celery Task ID
+    job.celery_task_id = task.id
+    await db.commit()
+    
     return TrackResponse(
-        job_id=task.id,
+        job_id=job.id,
         message="Tracking task started"
     )

@@ -1,4 +1,4 @@
-import { get, post, patch, del } from './client'
+import { get, post, put, del } from './client'
 import type { Annotation, CreateAnnotationRequest } from '@/types/annotation'
 
 export const annotationsAPI = {
@@ -20,7 +20,7 @@ export const annotationsAPI = {
 
   // Update annotation
   update: (id: number, data: Partial<CreateAnnotationRequest>) =>
-    patch<Annotation>(`/annotations/${id}`, data),
+    put<Annotation>(`/annotations/${id}`, data),
 
   // Delete annotation
   delete: (id: number) =>

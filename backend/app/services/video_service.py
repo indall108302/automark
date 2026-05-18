@@ -64,10 +64,9 @@ class VideoService:
                     break
                 
                 if frame_idx % step == 0:
-                    # Generate filename: ProjectName_000001.jpg
+                    # Generate filename: 000001.jpg
                     filename = f"{count:06d}.jpg"
-                    unique_stored_name = f"{slug_name}_{count:06d}.jpg"
-                    
+                    unique_stored_name = filename  # SAM2 expects numerical filenames in the folder                    
                     # Encode frame to memory
                     is_success, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
                     if not is_success:

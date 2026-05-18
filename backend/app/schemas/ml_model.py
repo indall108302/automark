@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from datetime import datetime
 from typing import Optional, Dict, Any
 from enum import Enum
@@ -22,6 +22,8 @@ class ModelFramework(str, Enum):
 
 class MLModelBase(BaseModel):
     """Base ML model schema."""
+    model_config = ConfigDict(protected_namespaces=())
+    
     name: str = Field(..., min_length=1, max_length=255)
     display_name: str = Field(..., min_length=1, max_length=255)
     description: Optional[str] = None
@@ -32,6 +34,8 @@ class MLModelBase(BaseModel):
 
 class MLModelCreate(MLModelBase):
     """Schema for creating ML model."""
+    model_config = ConfigDict(protected_namespaces=())
+    
     model_path: str
     config_path: Optional[str] = None
     input_size: Optional[Dict[str, int]] = None
@@ -42,6 +46,8 @@ class MLModelCreate(MLModelBase):
 
 class MLModelUpdate(BaseModel):
     """Schema for updating ML model."""
+    model_config = ConfigDict(protected_namespaces=())
+    
     display_name: Optional[str] = None
     description: Optional[str] = None
     confidence_threshold: Optional[float] = Field(None, ge=0.0, le=1.0)
@@ -52,6 +58,8 @@ class MLModelUpdate(BaseModel):
 
 class MLModelResponse(MLModelBase):
     """Schema for ML model response."""
+    model_config = ConfigDict(from_attributes=True, protected_namespaces=())
+    
     id: int
     model_path: str
     config_path: Optional[str] = None
@@ -62,5 +70,3 @@ class MLModelResponse(MLModelBase):
     is_default: bool
     created_at: datetime
     updated_at: Optional[datetime] = None
-
-    model_config = {"from_attributes": True}

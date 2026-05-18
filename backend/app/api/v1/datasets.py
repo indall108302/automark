@@ -244,7 +244,7 @@ async def upload_multiple_images(
 async def get_dataset_images(
         dataset_id: int,
         skip: int = 0,
-        limit: int = 100,
+        limit: int = 10000,
         db: AsyncSession = Depends(get_db),
 ):
     """Get list of images in datasets."""

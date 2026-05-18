@@ -68,3 +68,27 @@ class AnnotationRepository(BaseRepository[Annotation]):
             .order_by(self.model.created_at.desc())
         )
         return list(result.scalars().all())
+
+    async def get_label_distribution(self, dataset_id: int) -> List[dict]:
+        """Get annotation counts grouped by label for a datasets."""
+        from backend.app.models.image import Image
+        from backend.app.models.label import Label
+
+        query = (
+            select(
+                Label.id,
+                Label.name,
+                Label.color,
+                func.count(self.model.id).label("count")
+            )
+            .join(self.model, self.model.label_id == Label.id)
+            .join(Image, Image.id == self.model.image_id)
+            .where(Image.dataset_id == dataset_id)
+            .group_by(Label.id, Label.name, Label.color)
+        )
+        
+        result = await self.session.execute(query)
+        return [
+            {"id": row[0], "name": row[1], "color": row[2], "count": row[3]}
+            for row in result.all()
+        ]

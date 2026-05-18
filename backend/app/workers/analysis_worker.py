@@ -1,8 +1,10 @@
 import asyncio
-from datetime import datetime
+import os
+from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
 import numpy as np
 from pathlib import Path
+from sqlalchemy import select
 
 from backend.app.workers.celery_app import celery_app
 from backend.app.db.session import SessionManager
@@ -37,157 +39,238 @@ async def auto_annotate_async(
     """Async implementation of auto-annotation (SAM2 only)."""
 
     from backend.app.db.session import sessionmanager
-    if sessionmanager.session_factory is None:
-        sessionmanager.init_db()
+    # Re-init for every task because each task runs in its own event loop via asyncio.run
+    sessionmanager.init_db()
 
-    async with sessionmanager.session_factory() as session:
-        job = await session.get(AnalysisJob, job_id)
-        if not job:
-            return {"error": "Job not found"}
+    try:
+        async with sessionmanager.session_factory() as session:
+            job = await session.get(AnalysisJob, job_id)
+            if not job:
+                return {"error": "Job not found"}
 
-        job.status = AnalysisJobStatus.RUNNING
-        job.started_at = datetime.utcnow()
-        job.celery_task_id = task.request.id
-        job.total_items = len(image_ids)
-        await session.commit()
+            job.status = AnalysisJobStatus.RUNNING
+            job.started_at = datetime.now(timezone.utc)
+            job.celery_task_id = task.request.id
+            job.total_items = len(image_ids)
+            await session.commit()
 
-        try:
-            # Load SAM2
-            sam_model_db = await session.get(MLModel, model_id)
-            if not sam_model_db:
-                raise ValueError(f"Model {model_id} not found")
-
-            sam_model = model_manager.load_sam2(
-                model_id,
-                sam_model_db.model_path,
-                device="cuda"
-            )
-
-            mode = parameters.get("mode", "everything")  # "everything" or "tracking"
             successful = 0
             failed = 0
 
-            if mode == "everything":
-                # Automatic mask generation for all images
-                for idx, image_id in enumerate(image_ids):
-                    try:
-                        image = await session.get(Image, image_id)
-                        if not image:
+            try:
+                # Load SAM2
+                sam_model_db = await session.get(MLModel, model_id)
+                if not sam_model_db:
+                    raise ValueError(f"Model {model_id} not found")
+
+                sam_model = model_manager.load_sam2(
+                    model_id,
+                    sam_model_db.model_path,
+                    device="cuda"
+                )
+
+                mode = parameters.get("mode", "everything")  # "everything" or "tracking"
+
+                if mode == "everything":
+                    # Automatic mask generation for all images
+                    for idx, image_id in enumerate(image_ids):
+                        try:
+                            image = await session.get(Image, image_id)
+                            if not image:
+                                failed += 1
+                                continue
+
+                            # Get local path (might need to download from S3 if configured)
+                            image_path = await storage_service.get_image_full_path_local(image.file_path)
+                            
+                            results = sam_model.generate_everything(str(image_path))
+
+                            for res in results:
+                                polygon_annotation = Annotation(
+                                    image_id=image_id,
+                                    type=AnnotationType.POLYGON,
+                                    geometry={"points": res["polygon"]},
+                                    confidence=res["score"],
+                                    source="sam2_auto",
+                                    attributes={"box": res["box"]}
+                                )
+                                session.add(polygon_annotation)
+
+                            image.is_annotated = True
+                            successful += 1
+                            await session.commit()
+
+                        except Exception as e:
                             failed += 1
-                            continue
+                            print(f"Error processing image {image_id}: {e}")
 
-                        # Get local path (might need to download from S3 if configured)
-                        # For now assume local or handle S3
-                        image_path = await storage_service.get_image_full_path_local(image.file_path)
-                        
-                        results = sam_model.generate_everything(str(image_path))
-
-                        for res in results:
-                            polygon_annotation = Annotation(
-                                image_id=image_id,
-                                type=AnnotationType.POLYGON,
-                                geometry={"points": res["polygon"]},
-                                confidence=res["score"],
-                                source="sam2_auto",
-                                attributes={"box": res["box"]}
-                            )
-                            session.add(polygon_annotation)
-
-                        image.is_annotated = True
-                        successful += 1
+                        # Progress update
+                        job.processed_items = idx + 1
                         await session.commit()
-
-                    except Exception as e:
-                        failed += 1
-                        print(f"Error processing image {image_id}: {e}")
-
-                    # Progress update
-                    job.processed_items = idx + 1
-                    await session.commit()
-            
-            elif mode == "tracking":
-                # Video tracking logic
-                prompts = parameters.get("prompts", [])
-                if not prompts:
-                    raise ValueError("Tracking mode requires initial prompts")
                 
-                if image_ids:
-                    first_image = await session.get(Image, image_ids[0])
-                    video_dir = Path(storage_service.storage_root) / Path(first_image.file_path).parent
+                elif mode == "tracking":
+                    # Video tracking logic with CHUNKING to prevent OOM
+                    prompts = parameters.get("prompts", [])
+                    if not prompts:
+                        raise ValueError("Tracking mode requires initial prompts")
                     
-                    try:
-                        # 1. Initialize video predictor state
-                        sam_model.load_video(str(video_dir))
+                    if image_ids:
+                        first_image = await session.get(Image, image_ids[0])
+                        video_dir = Path(storage_service.storage_root) / Path(first_image.file_path).parent
                         
-                        # 2. Add prompts
-                        for prompt in prompts:
-                            frame_idx = prompt.get("frame_idx", 0)
-                            obj_id = prompt.get("obj_id", 1)
+                        try:
+                            # 1. Prepare video directory
+                            job.current_action = "Подготовка к обработке"
+                            await session.commit()
                             
-                            points = prompt.get("points")
-                            labels = prompt.get("labels")
+                            # Get all images for this dataset to ensure proper sequence naming
+                            images_query = select(Image).where(Image.dataset_id == first_image.dataset_id).order_by(Image.original_filename)
+                            images_result = await session.execute(images_query)
+                            all_dataset_images = list(images_result.scalars().all())
                             
-                            # Convert to numpy arrays if provided
-                            pt_np = np.array(points, dtype=np.float32) if points is not None else None
-                            lbl_np = np.array(labels, dtype=np.int32) if labels is not None else None
+                            # SAM2 expects numeric filenames (e.g. 00000.jpg)
+                            # We create a temporary directory with symlinks to satisfy this
+                            tracking_dir = Path(storage_service.storage_root) / "temp" / f"tracking_{job_id}"
+                            tracking_dir.mkdir(parents=True, exist_ok=True)
                             
-                            box = prompt.get("box")
-                            box_np = np.array(box, dtype=np.float32) if box is not None else None
+                            for i, img in enumerate(all_dataset_images):
+                                src_path = await storage_service.get_image_full_path_local(img.file_path)
+                                # Link as 000000.jpg, 000001.jpg ...
+                                dst_path = tracking_dir / f"{i:06d}{Path(img.file_path).suffix}"
+                                if not dst_path.exists():
+                                    try:
+                                        os.symlink(src_path.absolute(), dst_path)
+                                    except OSError:
+                                        # Fallback to copy if symlink fails
+                                        import shutil
+                                        shutil.copy2(src_path, dst_path)
                             
-                            sam_model.add_video_prompt(
-                                frame_idx=frame_idx,
-                                obj_id=obj_id,
-                                points=pt_np,
-                                labels=lbl_np,
-                                box=box_np
-                            )
-                        
-                        # 3. Propagate in video
-                        start_frame = parameters.get("start_frame_idx", 0)
-                        max_frames = parameters.get("max_frame_num_to_track")
-                        
-                        track_results = await asyncio.to_thread(
-                            sam_model.propagate_in_video,
-                            start_frame_idx=start_frame,
-                            max_frame_num_to_track=max_frames
-                        )
-                        
-                        # 4. Save results to DB
-                        for res in track_results:
-                            f_idx = res["frame_idx"]
-                            if f_idx < len(image_ids):
-                                img_id = image_ids[f_idx]
-                                for obj in res["objects"]:
-                                    annot = Annotation(
-                                        image_id=img_id,
-                                        type=AnnotationType.POLYGON,
-                                        geometry={"points": obj["polygon"]},
-                                        source="sam2_tracking",
-                                        attributes={"obj_id": obj["obj_id"]}
-                                    )
-                                    session.add(annot)
+                            start_frame = parameters.get("start_frame_idx", 0)
+                            max_frames = parameters.get("max_frame_num_to_track") or len(image_ids)
+                            chunk_size = 400  
+                            
+                            current_start = start_frame
+                            current_prompts = prompts
+                            global_initial_prompts = prompts
+                            total_processed = 0
+                            
+                            while total_processed < max_frames:
+                                # Calculate how many frames to track in this chunk
+                                frames_left = max_frames - total_processed
+                                current_chunk_limit = min(chunk_size, frames_left)
                                 
-                                img = await session.get(Image, img_id)
-                                img.is_annotated = True
-                        
-                        successful = len(image_ids)
-                        await session.commit()
-                        
-                    finally:
-                        # 5. Clean up VRAM
-                        sam_model.reset_video_state()
+                                job.current_action = "Подготовка к обработке"
+                                await session.commit()
+                                
+                                # Initialize state
+                                sam_model.load_video(str(tracking_dir))
+                                # 1. ALWAYS add initial global prompts (ANCHOR)
+                                # This prevents model from drifting by keeping the original target context
+                                for prompt in global_initial_prompts:
+                                    sam_model.add_video_prompt(
+                                        frame_idx=prompt.get("frame_idx", 0),
+                                        obj_id=prompt.get("obj_id", 1),
+                                        points=np.array(prompt["points"], dtype=np.float32) if "points" in prompt else None,
+                                        labels=np.array(prompt["labels"], dtype=np.int32) if "labels" in prompt else None,
+                                        box=np.array(prompt["box"], dtype=np.float32) if "box" in prompt else None,
+                                        mask=prompt.get("mask")
+                                    )
 
-            # Complete job
-            job.status = AnalysisJobStatus.COMPLETED
-            job.completed_at = datetime.utcnow()
-            job.results = {"successful": successful, "failed": failed}
-            await session.commit()
+                                # 2. Add current prompts (last mask from previous chunk) if it's not the first chunk
+                                if total_processed > 0:
+                                    for prompt in current_prompts:
+                                        sam_model.add_video_prompt(
+                                            frame_idx=prompt.get("frame_idx"),
+                                            obj_id=prompt.get("obj_id", 1),
+                                            mask=prompt.get("mask")
+                                        )
+                                
+                                job.current_action = "Обработка изображений"
+                                await session.commit()
+                                
+                                # Propagate chunk
+                                last_masks = {} # obj_id -> mask
+                                chunk_count = 0
+                                
+                                gen = sam_model.propagate_in_video_generator(
+                                    start_frame_idx=current_start,
+                                    max_frame_num_to_track=current_chunk_limit
+                                )
+                                
+                                while True:
+                                    res = await asyncio.to_thread(lambda: next(gen, None))
+                                    if res is None: break
+                                    
+                                    f_idx = res["frame_idx"]
+                                    # SKIP SAVING for the very first frame of the whole job 
+                                    # to protect user's manual work or initial interactive result
+                                    if f_idx == start_frame and total_processed == 0:
+                                        chunk_count += 1
+                                        total_processed += 1
+                                        continue
 
-            return {"status": "completed", "successful": successful, "failed": failed}
+                                    if f_idx < len(image_ids):
+                                        img_id = image_ids[f_idx]
+                                        for obj in res["objects"]:
+                                            # Store last mask for next chunk
+                                            last_masks[obj["obj_id"]] = obj["mask"]
+                                            
+                                            # Save to DB
+                                            annot = Annotation(
+                                                image_id=img_id,
+                                                type=AnnotationType.POLYGON,
+                                                geometry={"points": obj["polygon"]},
+                                                source="sam2_tracking",
+                                                attributes={"obj_id": obj["obj_id"]}
+                                            )
+                                            session.add(annot)
+                                            
+                                            img = await session.get(Image, img_id)
+                                            if img: img.is_annotated = True
+                                    
+                                    chunk_count += 1
+                                    total_processed += 1
+                                    job.processed_items = total_processed
+                                    await session.commit()
+                                
+                                # Prepare next chunk
+                                if total_processed < max_frames and last_masks:
+                                    current_start = current_start + chunk_count
+                                    # Create new prompts from the last masks
+                                    current_prompts = []
+                                    for obj_id, mask in last_masks.items():
+                                        current_prompts.append({
+                                            "frame_idx": current_start - 1,
+                                            "obj_id": obj_id,
+                                            "mask": mask
+                                        })
+                                    
+                                    # CRITICAL: Reset state to clear VRAM
+                                    sam_model.reset_video_state()
+                                    import torch
+                                    torch.cuda.empty_cache()
+                                else:
+                                    break
+                                    
+                            successful = total_processed
+                        finally:
+                            sam_model.reset_video_state()
 
-        except Exception as e:
-            job.status = AnalysisJobStatus.FAILED
-            job.error_message = str(e)
-            job.completed_at = datetime.utcnow()
-            await session.commit()
-            return {"status": "failed", "error": str(e)}
+                # Complete job
+                job.status = AnalysisJobStatus.COMPLETED
+                job.completed_at = datetime.now(timezone.utc)
+                job.results = {"successful": successful, "failed": failed}
+                await session.commit()
+                return {"status": "completed", "successful": successful, "failed": failed}
+
+            except Exception as e:
+                # Handle task-specific failure
+                job.status = AnalysisJobStatus.FAILED
+                job.error_message = str(e)
+                job.completed_at = datetime.now(timezone.utc)
+                await session.commit()
+                return {"status": "failed", "error": str(e)}
+
+    finally:
+        # Crucial: Dispose engine and clear factory so the next task (with a new loop) starts fresh
+        await sessionmanager.close()

@@ -4,8 +4,10 @@ from fastapi import UploadFile
 
 from backend.app.repositories.image import ImageRepository
 from backend.app.repositories.dataset import DatasetRepository
+from backend.app.repositories.annotation import AnnotationRepository
 from backend.app.models.image import Image
 from backend.app.models.dataset import Dataset
+from backend.app.models.annotation import Annotation
 from backend.app.schemas.image import ImageCreate, ImageResponse, ImageUploadResponse
 from backend.app.services.storage_service import StorageService
 from backend.app.utils.image_validator import ImageValidator
@@ -17,6 +19,7 @@ class ImageService:
     def __init__(self, session: AsyncSession):
         self.image_repo = ImageRepository(Image, session)
         self.dataset_repo = DatasetRepository(Dataset, session)
+        self.annotation_repo = AnnotationRepository(Annotation, session)
         self.storage = StorageService()
         self.validator = ImageValidator()
 
@@ -117,12 +120,32 @@ class ImageService:
         return await self.image_repo.delete(image_id)
 
     async def get_dataset_stats(self, dataset_id: int) -> dict:
-        """Get statistics for datasets images."""
-        count = await self.image_repo.count_by_dataset(dataset_id)
-        storage_info = self.storage.get_dataset_storage_info(dataset_id)
+        """Get statistics for datasets images and annotations."""
+        image_count = await self.image_repo.count_by_dataset(dataset_id)
+        annotated_count = await self.image_repo.count_annotated_by_dataset(dataset_id)
+        label_distribution = await self.annotation_repo.get_label_distribution(dataset_id)
+        total_size = await self.image_repo.get_total_size_by_dataset(dataset_id)
 
         return {
             "dataset_id": dataset_id,
-            "image_count": count,
-            **storage_info
+            "image_count": image_count,
+            "annotated_count": annotated_count,
+            "label_distribution": label_distribution,
+            "total_size": total_size,
+            "total_size_human": self._format_size(total_size)
         }
+
+    def _format_size(self, size_bytes: int) -> str:
+        """Format bytes to human readable string."""
+        if not size_bytes or size_bytes == 0:
+            return "0 B"
+        
+        # SQL sum might return Decimal, convert to float for math operations
+        size_bytes = float(size_bytes)
+        
+        size_name = ("B", "KB", "MB", "GB", "TB")
+        import math
+        i = int(math.floor(math.log(size_bytes, 1024)))
+        p = math.pow(1024, i)
+        s = round(size_bytes / p, 2)
+        return "%s %s" % (s, size_name[i])

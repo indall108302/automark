@@ -32,6 +32,23 @@ class ImageRepository(BaseRepository[Image]):
         )
         return result.scalar_one()
 
+    async def count_annotated_by_dataset(self, dataset_id: int) -> int:
+        """Count annotated images in a datasets."""
+        result = await self.session.execute(
+            select(func.count(self.model.id))
+            .where(self.model.dataset_id == dataset_id)
+            .where(self.model.is_annotated == True)
+        )
+        return result.scalar_one()
+
+    async def get_total_size_by_dataset(self, dataset_id: int) -> int:
+        """Get total file size for all images in a datasets."""
+        result = await self.session.execute(
+            select(func.sum(self.model.file_size))
+            .where(self.model.dataset_id == dataset_id)
+        )
+        return result.scalar() or 0
+
     async def get_by_stored_filename(self, filename: str) -> Optional[Image]:
         """Get image by stored filename."""
         result = await self.session.execute(

@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any
 
 
@@ -16,6 +16,8 @@ class Box(BaseModel):
 
 
 class PredictRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    
     image_id: int
     model_id: int
     points: Optional[List[Point]] = None
@@ -30,6 +32,8 @@ class PredictResponse(BaseModel):
 
 
 class TrackRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    
     dataset_id: int
     model_id: int
     # Initial prompts for tracking
@@ -40,5 +44,5 @@ class TrackRequest(BaseModel):
 
 
 class TrackResponse(BaseModel):
-    job_id: str  # Celery task ID or AnalysisJob ID
+    job_id: int  # AnalysisJob ID
     message: str

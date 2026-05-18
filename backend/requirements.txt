@@ -28,3 +28,8 @@ pillow==11.0.0
 python-dotenv==1.0.1
 python-magic==0.4.27
 requests==2.33.1
+
+# YOLO Training & Export
+ultralytics==8.3.27
+onnx==1.17.0
+onnxruntime==1.20.0

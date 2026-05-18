@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, onUnmounted } from 'vue';
+import { ref, onMounted, computed, onUnmounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { imagesAPI } from '@/api/images';
 import { labelsAPI } from '@/api/labels';
 import { datasetsAPI } from '@/api/datasets';
 import { mlApi } from '@/api/ml';
 import { annotationsAPI } from '@/api/annotations';
+import { analysisAPI } from '@/api/analysis';
 import type { Annotation } from '@/types/annotation';
 import { ElMessage } from 'element-plus';
 import { 
@@ -15,7 +16,10 @@ import {
   Remove, 
   Check,
   Back,
-  Operation
+  Operation,
+  ArrowLeft,
+  ArrowRight,
+  Collection
 } from '@element-plus/icons-vue';
 
 const route = useRoute();
@@ -35,6 +39,14 @@ const selectedAnnotationId = ref<number | null>(null);
 
 const isSequence = computed(() => dataset.value?.is_sequence || false);
 
+// Tracking Progress State
+const trackingProgressDialog = ref(false);
+const trackingJobId = ref<number | null>(null);
+const trackingProgress = ref<number>(0);
+const trackingStatus = ref<string>('');
+const trackingAction = ref<string | null>(null);
+let trackingPollTimer: any = null;
+
 // Box drawing state
 const isDrawingBox = ref(false);
 const drawingBox = ref<{ x: number, y: number, width: number, height: number } | null>(null);
@@ -44,9 +56,7 @@ const startBoxPoint = ref<{ x: number, y: number } | null>(null);
 const stageConfig = ref({
   width: 800,
   height: 600,
-  scale: { x: 1, y: 1 },
-  x: 0,
-  y: 0
+  scale: 1
 });
 
 // ML Interaction State
@@ -59,16 +69,32 @@ const currentImage = computed(() => images.value[currentImageIndex.value]);
 const imageObj = ref<HTMLImageElement | null>(null);
 
 // Initialization
+let resizeObserver: ResizeObserver | null = null;
+
 onMounted(async () => {
   await loadInitialData();
   window.addEventListener('keydown', handleKeyDown);
-  window.addEventListener('resize', () => {
-    if (imageObj.value) fitImageToStage(imageObj.value);
-  });
+  
+  const container = document.getElementById('canvas-container');
+  if (container) {
+    resizeObserver = new ResizeObserver(() => {
+      if (imageObj.value) fitImageToStage(imageObj.value);
+    });
+    resizeObserver.observe(container);
+    
+    // Reliably prevent browser context menu on the canvas area
+    container.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
 });
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeyDown);
+  if (resizeObserver) {
+    resizeObserver.disconnect();
+  }
+  if (trackingPollTimer) {
+    clearTimeout(trackingPollTimer);
+  }
 });
 
 async function loadInitialData() {
@@ -153,7 +179,7 @@ function fitImageToStage(img: HTMLImageElement) {
   const ratio = Math.min(contWidth / img.width, contHeight / img.height);
   stageConfig.value.width = img.width * ratio;
   stageConfig.value.height = img.height * ratio;
-  stageConfig.value.scale = { x: ratio, y: ratio };
+  stageConfig.value.scale = ratio;
   console.log('Fitted image:', { width: stageConfig.value.width, height: stageConfig.value.height, scale: ratio });
 }
 
@@ -167,15 +193,21 @@ async function handleCanvasMouseDown(e: any) {
   
   const stage = e.target.getStage();
   const pointerPos = stage.getRelativePointerPosition();
-  const imgX = pointerPos.x / stageConfig.value.scale.x;
-  const imgY = pointerPos.y / stageConfig.value.scale.y;
+  const imgX = pointerPos.x;
+  const imgY = pointerPos.y;
+  const isRightClick = e.evt.button === 2;
   
   if (currentMode.value === 'box') {
+    // Only allow left click for box drawing
+    if (isRightClick) return;
     isDrawingBox.value = true;
     startBoxPoint.value = { x: imgX, y: imgY };
     drawingBox.value = { x: imgX, y: imgY, width: 0, height: 0 };
   } else if (currentMode.value === 'sam2') {
-    points.value.push({ x: imgX, y: imgY, label: currentPromptType.value });
+    // Left click = current type, Right click = always negative
+    const promptLabel = isRightClick ? 0 : currentPromptType.value;
+    console.log('SAM2 Prompt:', isRightClick ? 'Negative (Right Click)' : 'Current Type', 'at:', { imgX, imgY });
+    points.value.push({ x: imgX, y: imgY, label: promptLabel });
     await getPrediction();
   } else if (currentMode.value === 'edit') {
      if (e.target === stage || e.target.name() === 'imageBg') {
@@ -184,12 +216,16 @@ async function handleCanvasMouseDown(e: any) {
   }
 }
 
+function handleContextMenu(e: any) {
+  e.evt.preventDefault();
+}
+
 function handleCanvasMouseMove(e: any) {
   if (currentMode.value === 'box' && isDrawingBox.value && startBoxPoint.value && drawingBox.value) {
     const stage = e.target.getStage();
     const pointerPos = stage.getRelativePointerPosition();
-    const imgX = pointerPos.x / stageConfig.value.scale.x;
-    const imgY = pointerPos.y / stageConfig.value.scale.y;
+    const imgX = pointerPos.x;
+    const imgY = pointerPos.y;
     
     drawingBox.value.width = imgX - startBoxPoint.value.x;
     drawingBox.value.height = imgY - startBoxPoint.value.y;
@@ -205,27 +241,59 @@ async function handleCanvasMouseUp() {
     if (height < 0) { y += height; height = Math.abs(height); }
     
     if (width > 5 && height > 5) {
-      await saveBoxAnnotation({ x, y, width, height });
+      console.log('Box drawn, triggering SAM with box prompt:', { x, y, width, height });
+      // Clear previous points and polygon when a new box is drawn to focus on the box
+      points.value = [];
+      polygon.value = [];
+      
+      // Trigger SAM prediction with box
+      await getPrediction({ x, y, width, height });
     }
     drawingBox.value = null;
     startBoxPoint.value = null;
   }
 }
 
-async function getPrediction() {
-  if (points.value.length === 0) return;
+const currentLabelName = computed(() => {
+  const l = labels.value.find(x => x.id === selectedLabelId.value);
+  return l ? l.name : '';
+});
+
+async function getPrediction(activeBox: any = null) {
+  if (points.value.length === 0 && !activeBox) return;
   
   try {
-    const res = await mlApi.predict({
+    const payload: any = {
       image_id: currentImage.value.id,
       model_id: 1, 
-      points: points.value
-    });
+      use_previous_logits: true
+    };
     
-    if (res.data && res.data.mask_polygon) {
-      polygon.value = res.data.mask_polygon;
+    if (points.value.length > 0) {
+      payload.points = points.value;
+    }
+    
+    if (activeBox) {
+      payload.boxes = [{
+        x1: activeBox.x,
+        y1: activeBox.y,
+        x2: activeBox.x + activeBox.width,
+        y2: activeBox.y + activeBox.height
+      }];
+    }
+    
+    console.log('Sending predict request:', payload);
+    const res = await mlApi.predict(payload);
+    
+    if (res && res.mask_polygon) {
+      polygon.value = res.mask_polygon;
+      // If we used a box, we might want to switch to sam2 mode to allow refinement with points
+      if (activeBox) {
+        currentMode.value = 'sam2';
+      }
     }
   } catch (err) {
+    console.error('SAM2 Error:', err);
     ElMessage.error('Ошибка SAM2');
   }
 }
@@ -304,21 +372,33 @@ function handleShapeClick(id: number) {
 }
 
 async function handleAnchorDragEnd(e: any, annot: Annotation, index: number) {
-  const newX = e.target.x() / stageConfig.value.scale.x;
-  const newY = e.target.y() / stageConfig.value.scale.y;
+  const newX = e.target.x();
+  const newY = e.target.y();
   
   if (annot.type === 'polygon' && (annot.geometry as any).points) {
     const newPoints = [...(annot.geometry as any).points];
     newPoints[index] = [newX, newY];
     
     // local update
-    (annot.geometry as any).points = newPoints;
+    const annotIndex = savedAnnotations.value.findIndex(a => a.id === annot.id);
+    if (annotIndex !== -1) {
+      savedAnnotations.value[annotIndex].geometry = {
+        ...(savedAnnotations.value[annotIndex].geometry as any),
+        points: newPoints
+      };
+    }
     
     // server update
     try {
-      await annotationsAPI.update(annot.id, { geometry: { points: newPoints } });
-    } catch (err) {
-      ElMessage.error('Ошибка сохранения точки');
+      await annotationsAPI.update(annot.id, { 
+        geometry: { 
+          ...(annot.geometry as any),
+          points: newPoints 
+        } 
+      });
+    } catch (err: any) {
+      console.error('Update error:', err);
+      ElMessage.error('Ошибка сохранения: ' + (err.response?.data?.detail || err.message));
     }
   }
 }
@@ -330,61 +410,109 @@ function getLabelColor(labelId: number | undefined) {
 }
 
 async function startTracking() {
-  let trackingPrompts = [];
-  
-  // 1. Check for temporary points (active SAM2 session)
-  if (points.value.length > 0) {
-    trackingPrompts.push({
-      frame_idx: currentImageIndex.value,
-      points: points.value.map(p => [p.x, p.y]),
-      labels: points.value.map(p => p.label)
-    });
-  } 
-  // 2. If no points, check for selected annotation
-  else if (selectedAnnotationId.value) {
-    const annot = savedAnnotations.value.find(a => a.id === selectedAnnotationId.value);
-    if (annot) {
+  try {
+    isTracking.value = true;
+    let trackingPrompts = [];
+    
+    // 1. Get all existing annotations for this dataset to use as multi-frame prompts
+    const allAnnots = await annotationsAPI.getByDataset(datasetId);
+    const imageIdToIndex = new Map(images.value.map((img, idx) => [img.id, idx]));
+    
+    // Group existing annotations by frame
+    for (const annot of allAnnots) {
+      const frameIdx = imageIdToIndex.get(annot.image_id);
+      if (frameIdx === undefined) continue;
+      
       if (annot.type === 'bbox') {
         const geom = annot.geometry as any;
         trackingPrompts.push({
-          frame_idx: currentImageIndex.value,
-          box: [geom.x, geom.y, geom.x + geom.width, geom.y + geom.height]
+          frame_idx: frameIdx,
+          box: [geom.x, geom.y, geom.x + geom.width, geom.y + geom.height],
+          obj_id: annot.attributes?.obj_id || 1
         });
       } else if (annot.type === 'polygon') {
         const geom = annot.geometry as any;
-        // For polygon, we can use it as a mask or take its bounds as a box
-        // Current backend track API is better with points/boxes
-        // Let's take the bounding box of the polygon as a fallback
+        // For polygons, we use the bounding box as a robust prompt for SAM2
         const pts = geom.points;
-        const xs = pts.map((p: any) => p[0]);
-        const ys = pts.map((p: any) => p[1]);
-        trackingPrompts.push({
-          frame_idx: currentImageIndex.value,
-          box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
-        });
+        if (pts && pts.length > 0) {
+          const xs = pts.map((p: any) => p[0]);
+          const ys = pts.map((p: any) => p[1]);
+          trackingPrompts.push({
+            frame_idx: frameIdx,
+            box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
+            obj_id: annot.attributes?.obj_id || 1
+          });
+        }
       }
     }
-  }
 
-  if (trackingPrompts.length === 0) {
-    return ElMessage.warning('Сначала разметьте объект (точками SAM2 или выберите существующий Box)');
-  }
-  
-  try {
-    isTracking.value = true;
-    await mlApi.track({
+    // 2. Add current temporary points (active SAM2 session) if they exist
+    if (points.value.length > 0) {
+      trackingPrompts.push({
+        frame_idx: currentImageIndex.value,
+        points: points.value.map(p => [p.x, p.y]),
+        labels: points.value.map(p => p.label),
+        obj_id: 1
+      });
+    }
+
+    if (trackingPrompts.length === 0) {
+      return ElMessage.warning('Сначала разметьте объект (точками SAM2 или сохраните хотя бы один Box)');
+    }
+    
+    // Sort prompts by frame index (SAM2 prefers this)
+    trackingPrompts.sort((a, b) => a.frame_idx - b.frame_idx);
+
+    const response = await mlApi.track({
       dataset_id: datasetId,
       model_id: 1, 
-      prompts: trackingPrompts
+      prompts: trackingPrompts,
+      start_frame_idx: currentImageIndex.value
     });
-    ElMessage.success('Задача трекинга запущена в фоне');
     
-    // Optionally clear points after starting track
+    trackingJobId.value = response.job_id;
+    trackingProgressDialog.value = true;
+    trackingProgress.value = 0;
+    trackingStatus.value = 'pending';
+    pollTrackingProgress();
+    
     clearPoints();
   } catch (err) {
+    console.error('Track error:', err);
     ElMessage.error('Ошибка запуска трекинга');
   } finally {
     isTracking.value = false;
+  }
+}
+
+async function pollTrackingProgress() {
+  if (!trackingJobId.value) return;
+  
+  try {
+    const progress = await analysisAPI.jobs.getProgress(trackingJobId.value);
+    trackingProgress.value = progress.progress_percentage;
+    trackingStatus.value = progress.status;
+    trackingAction.value = progress.current_action;
+    
+    if (progress.status === 'completed' || progress.status === 'failed') {
+      if (progress.status === 'completed') {
+        ElMessage.success('Трекинг успешно завершен!');
+        // Refresh annotations for current image
+        loadAnnotations(currentImage.value.id);
+      } else {
+        ElMessage.error('Ошибка при выполнении трекинга');
+      }
+      setTimeout(() => {
+        trackingProgressDialog.value = false;
+        trackingJobId.value = null;
+      }, 2000);
+      return;
+    }
+    
+    trackingPollTimer = setTimeout(pollTrackingProgress, 1000);
+  } catch (err) {
+    console.error('Error polling tracking progress', err);
+    trackingPollTimer = setTimeout(pollTrackingProgress, 2000);
   }
 }
 
@@ -393,7 +521,23 @@ function clearPoints() {
   polygon.value = [];
 }
 
+function prevImage() {
+  if (currentImageIndex.value > 0) {
+    currentImageIndex.value--;
+    loadImage(currentImage.value.file_path, currentImage.value.id);
+  }
+}
+
+function nextImage() {
+  if (currentImageIndex.value < images.value.length - 1) {
+    currentImageIndex.value++;
+    loadImage(currentImage.value.file_path, currentImage.value.id);
+  }
+}
+
 function handleKeyDown(e: KeyboardEvent) {
+  // console.log('KeyDown:', e.code, e.key);
+  
   // Prevent if target is input
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 
@@ -404,22 +548,27 @@ function handleKeyDown(e: KeyboardEvent) {
   if (e.key === 'Delete' || e.key === 'Backspace') {
       deleteSelectedAnnotation();
   }
-  if (e.key === 'q') currentPromptType.value = 1;
-  if (e.key === 'w') currentPromptType.value = 0;
   
-  if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') {
-      if (currentImageIndex.value > 0) {
-          currentImageIndex.value--;
-          loadImage(currentImage.value.file_path, currentImage.value.id);
-      }
+  // Use e.code to be layout-independent + e.key for fallback/cyrillic
+  if (e.code === 'KeyQ' || e.key === 'q' || e.key === 'Q' || e.key === 'й' || e.key === 'Й') {
+    currentMode.value = 'sam2';
+    currentPromptType.value = 1;
+    // console.log('Switched to SAM2 Positive Mode');
   }
-  if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') {
-      if (currentImageIndex.value < images.value.length - 1) {
-          currentImageIndex.value++;
-          loadImage(currentImage.value.file_path, currentImage.value.id);
-      }
+  if (e.code === 'KeyW' || e.key === 'w' || e.key === 'W' || e.key === 'ц' || e.key === 'Ц') {
+    currentMode.value = 'sam2';
+    currentPromptType.value = 0;
+    // console.log('Switched to SAM2 Negative Mode');
+  }
+  
+  if (e.code === 'KeyA' || e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft' || e.key === 'ф' || e.key === 'Ф') {
+      prevImage();
+  }
+  if (e.code === 'KeyD' || e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight' || e.key === 'в' || e.key === 'В') {
+      nextImage();
   }
 }
+
 // Label Management
 const showLabelDialog = ref(false);
 const isAutoFlow = ref(false);
@@ -463,7 +612,6 @@ async function handleCreateLabel() {
 
 <template>
   <div class="editor-layout" v-loading="loading">
-    <!-- Left Sidebar Removed as per request -->
     
     <!-- Central Canvas Area -->
     <div class="main-workarea">
@@ -476,8 +624,10 @@ async function handleCreateLabel() {
               {{ isSequence ? 'Видео' : 'Картинки' }}
             </el-tag>
           </div>
-          <div class="text-xs text-gray-400" v-if="currentImage">
+          <div class="flex items-center text-xs text-gray-400" v-if="currentImage">
+            <el-button size="small" :icon="ArrowLeft" @click="prevImage" :disabled="currentImageIndex === 0" circle class="mr-2" />
             Кадр: {{ currentImageIndex + 1 }} / {{ images.length }} | {{ currentImage.original_filename }}
+            <el-button size="small" :icon="ArrowRight" @click="nextImage" :disabled="currentImageIndex === images.length - 1" circle class="ml-2" />
           </div>
         </div>
       </div>
@@ -512,31 +662,21 @@ async function handleCreateLabel() {
           >
             Track Object
           </el-button>
-          
-          <el-button 
-            v-if="!isSequence" 
-            type="primary" 
-            size="small" 
-            :icon="Operation" 
-            @click="$router.push('/analysis')"
-          >
-            AI Анализ
-          </el-button>
         </div>
       </div>
 
       <div id="canvas-container" class="canvas-container">
         <v-stage 
           ref="stage" 
-          :config="stageConfig"
+          :config="{...stageConfig, scale: {x: stageConfig.scale, y: stageConfig.scale}}"
           @mousedown="handleCanvasMouseDown"
           @mousemove="handleCanvasMouseMove"
           @mouseup="handleCanvasMouseUp"
-          @contextmenu.prevent
+          @contextmenu="handleContextMenu"
         >
           <v-layer>
             <!-- Image Background -->
-            <v-image v-if="imageObj" name="imageBg" :config="{ image: imageObj, width: stageConfig.width, height: stageConfig.height }" />
+            <v-image v-if="imageObj" name="imageBg" :config="{ image: imageObj }" />
             
             <!-- SAVED ANNOTATIONS -->
             <template v-for="annot in savedAnnotations" :key="annot.id">
@@ -545,10 +685,10 @@ async function handleCreateLabel() {
                   v-if="annot.type === 'polygon' && (annot.geometry as any).points"
                   @click="handleShapeClick(annot.id)"
                   :config="{
-                    points: (annot.geometry as any).points.flatMap((p: any) => [p[0] * stageConfig.scale.x, p[1] * stageConfig.scale.y]),
+                    points: (annot.geometry as any).points.flatMap((p: any) => [p[0], p[1]]),
                     fill: getLabelColor(annot.label_id) + '40',
                     stroke: getLabelColor(annot.label_id),
-                    strokeWidth: selectedAnnotationId === annot.id ? 3 : 2,
+                    strokeWidth: (selectedAnnotationId === annot.id ? 3 : 2) / stageConfig.scale,
                     closed: true,
                     listening: currentMode === 'edit',
                     draggable: false
@@ -560,13 +700,13 @@ async function handleCreateLabel() {
                   v-if="annot.type === 'bbox' && (annot.geometry as any).width"
                   @click="handleShapeClick(annot.id)"
                   :config="{
-                    x: (annot.geometry as any).x * stageConfig.scale.x,
-                    y: (annot.geometry as any).y * stageConfig.scale.y,
-                    width: (annot.geometry as any).width * stageConfig.scale.x,
-                    height: (annot.geometry as any).height * stageConfig.scale.y,
+                    x: (annot.geometry as any).x,
+                    y: (annot.geometry as any).y,
+                    width: (annot.geometry as any).width,
+                    height: (annot.geometry as any).height,
                     fill: getLabelColor(annot.label_id) + '40',
                     stroke: getLabelColor(annot.label_id),
-                    strokeWidth: selectedAnnotationId === annot.id ? 3 : 2,
+                    strokeWidth: (selectedAnnotationId === annot.id ? 3 : 2) / stageConfig.scale,
                     listening: currentMode === 'edit'
                   }"
                 />
@@ -577,12 +717,12 @@ async function handleCreateLabel() {
                       v-for="(pt, idx) in (annot.geometry as any).points"
                       :key="idx"
                       :config="{
-                         x: pt[0] * stageConfig.scale.x,
-                         y: pt[1] * stageConfig.scale.y,
-                         radius: 4,
+                         x: pt[0],
+                         y: pt[1],
+                         radius: 4 / stageConfig.scale,
                          fill: '#fff',
                          stroke: getLabelColor(annot.label_id),
-                         strokeWidth: 2,
+                         strokeWidth: 2 / stageConfig.scale,
                          draggable: true
                       }"
                       @dragend="(e: any) => handleAnchorDragEnd(e, annot, idx)"
@@ -594,10 +734,10 @@ async function handleCreateLabel() {
             <v-line 
               v-if="polygon.length > 0"
               :config="{
-                points: polygon.flatMap(p => [p[0] * stageConfig.scale.x, p[1] * stageConfig.scale.y]),
+                points: polygon.flatMap(p => [p[0], p[1]]),
                 fill: 'rgba(64, 158, 255, 0.4)',
                 stroke: '#409EFF',
-                strokeWidth: 2,
+                strokeWidth: 2 / stageConfig.scale,
                 closed: true,
                 listening: false
               }" 
@@ -607,30 +747,44 @@ async function handleCreateLabel() {
             <v-rect
               v-if="currentMode === 'box' && drawingBox"
               :config="{
-                 x: drawingBox.x * stageConfig.scale.x,
-                 y: drawingBox.y * stageConfig.scale.y,
-                 width: drawingBox.width * stageConfig.scale.x,
-                 height: drawingBox.height * stageConfig.scale.y,
+                 x: drawingBox.x,
+                 y: drawingBox.y,
+                 width: drawingBox.width,
+                 height: drawingBox.height,
                  fill: getLabelColor(selectedLabelId ?? undefined) + '40',
                  stroke: getLabelColor(selectedLabelId ?? undefined),
-                 strokeWidth: 2
+                 strokeWidth: 2 / stageConfig.scale
               }"
             />
             
             <!-- Prompt Points -->
-            <v-circle 
-              v-for="(p, i) in points" 
-              :key="i"
-              :config="{
-                x: p.x * stageConfig.scale.x,
-                y: p.y * stageConfig.scale.y,
-                radius: 6,
-                fill: p.label === 1 ? '#67C23A' : '#F56C6C',
-                stroke: 'white',
-                strokeWidth: 2,
-                shadowBlur: 5
-              }"
-            />
+            <template v-for="(p, i) in points" :key="'p-'+i">
+              <v-circle 
+                :config="{
+                  x: p.x,
+                  y: p.y,
+                  radius: 6 / stageConfig.scale,
+                  fill: p.label === 1 ? '#67C23A' : '#F56C6C',
+                  stroke: '#111',
+                  strokeWidth: 1.5 / stageConfig.scale,
+                  shadowBlur: 2 / stageConfig.scale
+                }"
+              />
+              <v-text 
+                :config="{
+                  x: p.x - 40 / stageConfig.scale,
+                  y: p.y - 25 / stageConfig.scale,
+                  text: `${currentLabelName} ${p.label === 1 ? '+' : '-'}`,
+                  fontSize: 11 / stageConfig.scale,
+                  fill: 'white',
+                  fontStyle: 'bold',
+                  shadowColor: 'black',
+                  shadowBlur: 3 / stageConfig.scale,
+                  align: 'center',
+                  width: 80 / stageConfig.scale
+                }"
+              />
+            </template>
           </v-layer>
         </v-stage>
       </div>
@@ -726,6 +880,27 @@ async function handleCreateLabel() {
         <el-button type="primary" @click="handleCreateLabel">Создать и Сохранить</el-button>
       </template>
     </el-dialog>
+
+    <!-- Tracking Progress Dialog -->
+    <el-dialog
+      v-model="trackingProgressDialog"
+      title="Прогресс трекинга (SAM2)"
+      width="400px"
+      :close-on-click-modal="false"
+      :close-on-press-escape="false"
+      :show-close="false"
+    >
+      <div class="text-center py-4">
+        <el-progress 
+          type="dashboard" 
+          :percentage="trackingProgress" 
+          :status="trackingStatus === 'completed' ? 'success' : trackingStatus === 'failed' ? 'exception' : ''" 
+        />
+        <p class="mt-4 text-gray-400">
+          {{ trackingAction || (trackingStatus === 'running' ? 'Подготовка к обработке...' : trackingStatus === 'pending' ? 'Ожидание очереди...' : trackingStatus === 'completed' ? 'Успешно завершено!' : 'Ошибка выполнения!') }}
+        </p>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -733,90 +908,34 @@ async function handleCreateLabel() {
 .editor-layout {
   display: flex;
   height: calc(100vh - 60px);
-  background: #0f0f0f;
-  color: #e0e0e0;
+  background: #ffffff;
+  color: #1f2937;
   overflow: hidden;
+  font-family: 'Inter', sans-serif;
 }
 
-.sidebar {
-  width: 280px;
-  background: #141414;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  border-color: #222;
-}
-
-.right-sidebar { 
-  border-left: 1px solid #222; 
-}
-
-.sidebar-section {
-  padding: 15px;
-  display: flex;
-  flex-direction: column;
-  max-height: 45%;
-}
-
-.section-title {
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: #888;
-  text-transform: uppercase;
-  margin-bottom: 12px;
-  display: flex;
-  align-items: center;
-}
-
-.custom-scrollbar {
-  overflow-y: auto;
+.main-workarea {
   flex: 1;
-}
-
-.custom-scrollbar::-webkit-scrollbar {
-  width: 4px;
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb {
-  background: #333;
-  border-radius: 2px;
-}
-
-.objects-list, .labels-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  position: relative;
+  background: #f0f2f5;
 }
 
-.object-item, .label-item {
-  padding: 8px 12px;
-  border-radius: 4px;
-  background: #1d1d1d;
-  cursor: pointer;
-  transition: all 0.2s;
+.workarea-header {
+  background: #ffffff;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.canvas-toolbar {
+  height: 50px;
+  background: #ffffff;
   display: flex;
   align-items: center;
-}
-
-.object-item:hover, .label-item:hover {
-  background: #2a2a2a;
-}
-
-.object-item.selected, .label-item.selected {
-  background: rgba(64, 158, 255, 0.15);
-  border: 1px solid rgba(64, 158, 255, 0.4);
-}
-
-.color-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.shortcut-info {
-  padding: 15px;
-  background: #111;
+  padding: 0 20px;
+  border-bottom: 1px solid #e5e7eb;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+  z-index: 10;
 }
 
 .canvas-container {
@@ -825,11 +944,106 @@ async function handleCreateLabel() {
   justify-content: center;
   align-items: center;
   background-image: 
-    linear-gradient(45deg, #1d1d1d 25%, transparent 25%),
-    linear-gradient(-45deg, #1d1d1d 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #1d1d1d 75%),
-    linear-gradient(-45deg, transparent 75%, #1d1d1d 75%);
+    linear-gradient(45deg, #e5e7eb 25%, transparent 25%),
+    linear-gradient(-45deg, #e5e7eb 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e5e7eb 75%),
+    linear-gradient(-45deg, transparent 75%, #e5e7eb 75%);
   background-size: 20px 20px;
   background-position: 0 0, 0 10px, 10px 10px, 10px 0;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Sidebar Styling */
+.sidebar {
+  width: 280px;
+  background: #ffffff;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid #e5e7eb;
+  z-index: 20;
+  box-shadow: -2px 0 10px rgba(0,0,0,0.03);
+}
+
+.sidebar-section {
+  padding: 18px 15px;
+  display: flex;
+  flex-direction: column;
+  max-height: 45%;
+}
+
+.section-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #9ca3af;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+}
+
+.custom-scrollbar {
+  overflow-y: auto;
+  flex: 1;
+  padding-right: 4px;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 4px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #e5e7eb;
+  border-radius: 2px;
+}
+
+.objects-list, .labels-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.object-item, .label-item {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f9fafb;
+  border: 1px solid #f3f4f6;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  color: #374151;
+  font-weight: 500;
+}
+
+.object-item:hover, .label-item:hover {
+  background: #f3f4f6;
+  border-color: #e5e7eb;
+}
+
+.object-item.selected, .label-item.selected {
+  background: rgba(64, 158, 255, 0.08);
+  border-color: #409EFF;
+  color: #409EFF;
+}
+
+.color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,0.1);
+}
+
+.shortcut-info {
+  padding: 20px 15px;
+  background: #f9fafb;
+  border-top: 1px solid #e5e7eb;
+  font-size: 0.85rem;
+  color: #6b7280;
+  line-height: 1.6;
 }
 </style>

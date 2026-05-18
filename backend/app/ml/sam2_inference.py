@@ -144,15 +144,13 @@ class SAM2Inference:
             )
         return obj_ids, mask_logits
 
-    def propagate_in_video(
+    def propagate_in_video_generator(
             self,
             start_frame_idx: int = 0,
             max_frame_num_to_track: Optional[int] = None,
             reverse: bool = False
-    ) -> List[Dict[str, Any]]:
-        """Запуск распространения масок по видео."""
-        video_results = []
-        
+    ):
+        """Запуск распространения масок по видео (возвращает генератор)."""
         video_generator = self.video_predictor.propagate_in_video(
             self.video_inference_state,
             start_frame_idx=start_frame_idx,
@@ -169,7 +167,18 @@ class SAM2Inference:
                     "mask": mask,
                     "polygon": self.mask_to_polygon(mask)
                 })
-            video_results.append(frame_res)
+            yield frame_res
+
+    def propagate_in_video(
+            self,
+            start_frame_idx: int = 0,
+            max_frame_num_to_track: Optional[int] = None,
+            reverse: bool = False
+    ) -> List[Dict[str, Any]]:
+        """Запуск распространения масок по видео."""
+        video_results = []
+        for res in self.propagate_in_video_generator(start_frame_idx, max_frame_num_to_track, reverse):
+            video_results.append(res)
             
         return video_results
 

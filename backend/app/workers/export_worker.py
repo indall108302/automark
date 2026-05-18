@@ -1,7 +1,7 @@
 import asyncio
 import shutil
 import zipfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Dict
 import json
@@ -45,7 +45,7 @@ async def create_export_async(task, job_id: int):
 
         # Update job status
         job.status = ExportStatus.RUNNING
-        job.started_at = datetime.utcnow()
+        job.started_at = datetime.now(timezone.utc)
         job.celery_task_id = task.request.id
         await session.commit()
 
@@ -128,7 +128,7 @@ async def create_export_async(task, job_id: int):
 
             # Update job with results
             job.status = ExportStatus.COMPLETED
-            job.completed_at = datetime.utcnow()
+            job.completed_at = datetime.now(timezone.utc)
             job.file_path = str(output_path.relative_to(storage.storage_root))
             job.file_size = output_path.stat().st_size
             job.total_images = len(images)
@@ -149,7 +149,7 @@ async def create_export_async(task, job_id: int):
         except Exception as e:
             job.status = ExportStatus.FAILED
             job.error_message = str(e)
-            job.completed_at = datetime.utcnow()
+            job.completed_at = datetime.now(timezone.utc)
             await session.commit()
 
             return {"status": "failed", "error": str(e)}
@@ -302,9 +302,8 @@ async def export_yolo(
         with open(label_file, "w") as f:
             f.write("\n".join(yolo_lines))
 
-        # Copy image if needed
         if images_dir:
-            src_path = storage.get_image_full_path(img.file_path)
+            src_path = await storage.get_image_full_path_local(img.file_path)
             dst_path = images_dir / img.original_filename
             shutil.copy2(src_path, dst_path)
 
@@ -386,7 +385,7 @@ async def export_pascal_voc(
 
         # Copy image if needed
         if images_dir:
-            src_path = storage.get_image_full_path(img.file_path)
+            src_path = await storage.get_image_full_path_local(img.file_path)
             dst_path = images_dir / img.original_filename
             shutil.copy2(src_path, dst_path)
 

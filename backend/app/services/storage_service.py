@@ -132,6 +132,30 @@ class StorageService:
         
         return local_path
 
+    async def download_dataset_images(self, dataset_id: int, target_dir: Path) -> int:
+        """
+        Download all images for a dataset from S3 to a local directory.
+        Returns the number of downloaded files.
+        """
+        if self.storage_type == "local":
+            return 0 # No need to download
+            
+        target_dir.mkdir(parents=True, exist_ok=True)
+        prefix = self.get_dataset_path(dataset_id)
+        
+        count = 0
+        async with self._get_s3_client() as s3:
+            paginator = s3.get_paginator("list_objects_v2")
+            async for page in paginator.paginate(Bucket=settings.S3_BUCKET, Prefix=prefix):
+                for obj in page.get("Contents", []):
+                    key = obj["Key"]
+                    if key.lower().endswith(('.jpg', '.jpeg', '.png')):
+                        local_path = target_dir / Path(key).name
+                        if not local_path.exists():
+                            await s3.download_file(settings.S3_BUCKET, key, str(local_path))
+                        count += 1
+        return count
+
     async def delete_image(self, relative_path: str) -> bool:
         """Delete image file from storage."""
         try:
