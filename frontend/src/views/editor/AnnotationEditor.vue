@@ -193,8 +193,9 @@ async function handleCanvasMouseDown(e: any) {
   
   const stage = e.target.getStage();
   const pointerPos = stage.getRelativePointerPosition();
-  const imgX = pointerPos.x;
-  const imgY = pointerPos.y;
+  const scale = stageConfig.value.scale;
+  const imgX = pointerPos.x / scale;
+  const imgY = pointerPos.y / scale;
   const isRightClick = e.evt.button === 2;
   
   if (currentMode.value === 'box') {
@@ -224,8 +225,9 @@ function handleCanvasMouseMove(e: any) {
   if (currentMode.value === 'box' && isDrawingBox.value && startBoxPoint.value && drawingBox.value) {
     const stage = e.target.getStage();
     const pointerPos = stage.getRelativePointerPosition();
-    const imgX = pointerPos.x;
-    const imgY = pointerPos.y;
+    const scale = stageConfig.value.scale;
+    const imgX = pointerPos.x / scale;
+    const imgY = pointerPos.y / scale;
     
     drawingBox.value.width = imgX - startBoxPoint.value.x;
     drawingBox.value.height = imgY - startBoxPoint.value.y;
