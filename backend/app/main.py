@@ -62,8 +62,8 @@ async def startup_event():
     sessionmanager.init_db()
     from backend.app.services.storage_service import storage_service
     await storage_service.ensure_bucket_exists()
-    print(f"✓ Database initialized")
-    print(f"✓ Storage path: {settings.STORAGE_PATH}")
+    print(f"[OK] Database initialized")
+    print(f"[OK] Storage path: {settings.STORAGE_PATH}")
 
 @app.get("/")
 async def root():

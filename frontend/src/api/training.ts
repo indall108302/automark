@@ -1,4 +1,4 @@
-import { get, post, apiClient } from './client'
+import { get, post } from './client'
 
 export interface TrainingJob {
   id: number

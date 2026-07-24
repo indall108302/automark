@@ -3,7 +3,7 @@
     <div class="mb-8">
       <h1 class="text-3xl font-bold text-gray-900 mb-2">Добро пожаловать в AutoMark 2.0</h1>
       <p class="text-gray-600">
-        Профессиональная платформа для автоматической разметки данных с использованием SAM2
+        Профессиональная платформа для автоматической разметки данных с использованием SAM2.1
       </p>
     </div>
 
@@ -48,7 +48,7 @@
           </div>
           <div>
             <h3 class="font-bold text-gray-900">Разметка</h3>
-            <p class="text-sm text-gray-500">Интерактивный редактор с поддержкой SAM2</p>
+            <p class="text-sm text-gray-500">Интерактивный редактор с поддержкой SAM2.1</p>
           </div>
         </router-link>
 
@@ -72,7 +72,7 @@
       <div class="card bg-gray-50 border-none">
         <h3 class="font-bold mb-2 flex items-center">
           <el-icon class="mr-2 text-primary-600"><InfoFilled /></el-icon>
-          Как работает SAM2?
+          Как работает SAM2.1?
         </h3>
         <p class="text-sm text-gray-600 leading-relaxed">
           Просто кликайте по объектам в редакторе! Левый клик добавляет область в маску, 
@@ -86,7 +86,7 @@
           Видео-трекинг
         </h3>
         <p class="text-sm text-gray-600 leading-relaxed">
-          Разметили один кадр в видео? Нажмите "Track Object", и SAM2 автоматически 
+          Разметили один кадр в видео? Нажмите "Track Object", и SAM2.1 автоматически 
           распространит маску на все последующие кадры, учитывая движение и перекрытия.
         </p>
       </div>

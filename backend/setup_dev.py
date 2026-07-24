@@ -1,7 +1,11 @@
 import asyncio
 import os
+import sys
 import urllib.request
 from pathlib import Path
+
+# Добавляем корень проекта в sys.path, чтобы работал импорт 'backend.X'
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 # Устанавливаем переменные окружения ДО импорта модулей приложения
 os.environ["POSTGRES_USER"] = os.environ.get("POSTGRES_USER", "user")
@@ -16,25 +20,28 @@ from backend.app.models.ml_model import MLModel
 from backend.app.db.base import Base
 
 async def download_weights():
-    weights_url = "https://dl.fbaipublicfiles.com/segment_anything_2/072824/sam2_hiera_large.pt"
+    weights_url = "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_large.pt"
     # Путь относительно корня проекта
-    weights_path = Path("backend/storage/models/sam2/sam2_hiera_large.pt")
+    weights_path = Path("storage/models/sam2/sam2.1_hiera_large.pt")
     
     if not weights_path.exists():
-        print(f"Downloading SAM2 weights to {weights_path}...")
+        print(f"Downloading SAM2.1 weights to {weights_path}...")
         weights_path.parent.mkdir(parents=True, exist_ok=True)
         
         def progress(count, block_size, total_size):
             percent = int(count * block_size * 100 / total_size)
             print(f"\rProgress: {percent}%", end="")
 
-        urllib.request.urlretrieve(weights_url, str(weights_path), reporthook=progress)
-        print("\nDownload complete.")
+        try:
+            urllib.request.urlretrieve(weights_url, str(weights_path), reporthook=progress)
+            print("\nDownload complete.")
+        except Exception as e:
+            print(f"\nWarning: Could not download weights automatically ({e}).")
     else:
         print("Weights already exist.")
 
 async def setup():
-    print("=== Automark 2.0 Dev Setup ===")
+    print("=== Automark 2.0 SAM2.1 Dev Setup ===")
     
     # 1. Загрузка весов
     await download_weights()
@@ -48,31 +55,36 @@ async def setup():
         await conn.run_sync(Base.metadata.create_all)
     
     async with session_manager.session_factory() as session:
-        print("Checking default models in DB...")
+        print("Checking default SAM2.1 model entry in DB...")
         from sqlalchemy import select
-        res = await session.execute(select(MLModel).where(MLModel.name == "SAM2-Hiera-Large"))
+        res = await session.execute(select(MLModel).where(MLModel.name == "SAM2.1-Hiera-Large"))
         model = res.scalar_one_or_none()
         
         if not model:
-            print("Adding SAM2-Hiera-Large model entry...")
+            print("Adding SAM2.1-Hiera-Large model entry...")
             new_model = MLModel(
-                name="SAM2-Hiera-Large",
-                display_name="SAM 2 Hiera Large",
+                name="SAM2.1-Hiera-Large",
+                display_name="SAM2.1 Unified Engine",
                 model_type="segmentation",
                 framework="pytorch",
-                model_path="./storage/models/sam2/sam2_hiera_large.pt",
-                config_path="sam2_hiera_l.yaml",
+                model_path="storage/models/sam2/sam2.1_hiera_large.pt",
+                config_path="configs/sam2.1/sam2.1_hiera_l.yaml",
                 is_active=True,
                 is_default=True,
-                parameters={}
+                parameters={"text_prompt_supported": True, "video_tracking_supported": True}
             )
             session.add(new_model)
             await session.commit()
-            print("Model entry added.")
+            print("SAM2.1 model entry added.")
         else:
-            print("Default model entry already exists.")
+            model.model_path = "storage/models/sam2/sam2.1_hiera_large.pt"
+            model.config_path = "configs/sam2.1/sam2.1_hiera_l.yaml"
+            model.is_default = True
+            model.is_active = True
+            await session.commit()
+            print("Default SAM2.1 model entry updated.")
             
-    print("\n[SUCCESS] Setup complete. System is ready to work.")
+    print("\n[SUCCESS] Setup complete. SAM2.1 System is ready to work.")
 
 if __name__ == "__main__":
     asyncio.run(setup())

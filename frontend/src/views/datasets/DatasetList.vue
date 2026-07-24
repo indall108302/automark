@@ -48,7 +48,7 @@
       <div v-else class="card py-12">
         <empty-state
           title="Датасетов пока нет"
-          description="Создайте свой первый датасет, чтобы начать работу с автоматической разметкой SAM2"
+          description="Создайте свой первый датасет, чтобы начать работу с автоматической разметкой SAM2.1"
         >
           <template #action>
             <el-button type="primary" @click="openCreateDialog">

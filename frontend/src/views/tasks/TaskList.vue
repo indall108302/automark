@@ -63,7 +63,7 @@ async function loadTasks() {
 function translateJobType(type: string) {
   const map: Record<string, string> = {
     'video_processing': 'Обработка видео (нарезка)',
-    'auto_annotate': 'Авторазметка SAM2',
+    'auto_annotate': 'Авторазметка SAM2.1',
     'export': 'Экспорт датасета',
     'tracking': 'Видео-трекинг'
   }

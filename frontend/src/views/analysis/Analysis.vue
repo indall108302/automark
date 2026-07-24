@@ -2,7 +2,7 @@
   <div class="p-6">
     <div class="mb-6">
       <h1 class="text-2xl font-bold text-gray-900 mb-1">AI Анализ</h1>
-      <p class="text-gray-600">Автоматическая разметка всего датасета с помощью SAM2</p>
+      <p class="text-gray-600">Автоматическая разметка всего датасета с помощью SAM2.1</p>
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -36,14 +36,14 @@
               </el-form-item>
             </el-col>
             <el-col :span="12">
-              <el-form-item label="SAM2 уточнение">
+              <el-form-item label="Сегментация масок (SAM2.1)">
                 <el-switch v-model="useSam" />
               </el-form-item>
             </el-col>
           </el-row>
 
           <el-alert 
-            title="Авторазметка запустит Grounding DINO для поиска объектов по тексту и SAM2 для создания точных масок." 
+            title="Авторазметка использует единый движок SAM2.1 для распознавания объектов по текстовому промпту и генерации масок." 
             type="info" 
             show-icon 
             :closable="false"

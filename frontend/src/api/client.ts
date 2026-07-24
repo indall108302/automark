@@ -53,7 +53,7 @@ apiClient.interceptors.response.use(
           ElMessage.error(data?.detail || 'Resource not found')
           break
         case 500:
-          ElMessage.error('Server error. Please try again later.')
+          ElMessage.error(data?.detail || 'Server error. Please try again later.')
           break
         default:
           ElMessage.error(data?.detail || 'An error occurred')

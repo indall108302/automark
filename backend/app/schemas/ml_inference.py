@@ -22,6 +22,7 @@ class PredictRequest(BaseModel):
     model_id: int
     points: Optional[List[Point]] = None
     boxes: Optional[List[Box]] = None
+    text_prompt: Optional[str] = None
     use_previous_logits: bool = True
 
 

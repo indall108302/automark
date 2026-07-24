@@ -20,7 +20,7 @@ class ImageRepository(BaseRepository[Image]):
             .where(self.model.dataset_id == dataset_id)
             .offset(skip)
             .limit(limit)
-            .order_by(self.model.created_at.desc())
+            .order_by(self.model.original_filename.asc())
         )
         return list(result.scalars().all())
 

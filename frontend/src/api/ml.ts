@@ -1,4 +1,4 @@
-import apiClient from './client';
+import { post } from './client';
 
 export interface Point {
   x: number;
@@ -18,6 +18,7 @@ export interface PredictRequest {
   model_id: number;
   points?: Point[];
   boxes?: Box[];
+  text_prompt?: string;
   use_previous_logits?: boolean;
 }
 
@@ -33,8 +34,6 @@ export interface TrackRequest {
   start_frame_idx?: number;
   max_frame_num_to_track?: number;
 }
-
-import { post } from './client';
 
 export const mlApi = {
   predict: (data: PredictRequest) => 

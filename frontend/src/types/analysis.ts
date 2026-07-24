@@ -58,5 +58,6 @@ export interface AnalysisJobProgress {
   progress_percentage: number
   processed_items: number
   total_items: number
+  current_action?: string
   estimated_time_remaining?: number
 }

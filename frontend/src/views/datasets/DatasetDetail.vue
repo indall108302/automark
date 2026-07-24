@@ -10,6 +10,20 @@
         </div>
       </div>
       <div class="flex gap-3">
+        <el-upload
+          action="#"
+          multiple
+          :show-file-list="false"
+          :auto-upload="false"
+          :on-change="handleFileUpload"
+          accept="image/*"
+        >
+          <el-button type="primary" plain size="large">
+            <el-icon class="mr-2"><Plus /></el-icon>
+            Добавить кадры
+          </el-button>
+        </el-upload>
+
         <el-button type="success" size="large" @click="goToEditor">
           <el-icon class="mr-2"><Edit /></el-icon>
           Перейти к разметке
@@ -114,33 +128,8 @@
             </el-card>
           </div>
 
-          <!-- Right: Action Cards & Quick Stats -->
+          <!-- Right: Quick Stats -->
           <div class="space-y-6">
-            <el-card shadow="hover" class="action-card bg-gradient-to-br from-primary to-blue-600 !border-none !text-white">
-              <h4 class="text-lg font-bold mb-2">Начать разметку</h4>
-              <p class="text-sm opacity-90 mb-4">Продолжите работу над датасетом с помощью SAM2 и других инструментов.</p>
-              
-              <div class="flex flex-col gap-2 mt-4">
-                <el-button type="default" size="large" class="w-full !text-primary !font-bold" @click="goToEditor">
-                   Открыть редактор
-                </el-button>
-                
-                <el-upload
-                  action="#"
-                  multiple
-                  :show-file-list="false"
-                  :auto-upload="false"
-                  :on-change="handleFileUpload"
-                  accept="image/*"
-                  class="w-full"
-                >
-                  <el-button type="info" plain size="default" class="w-full !bg-white/10 !border-white/20 !text-white hover:!bg-white/20">
-                    <el-icon class="mr-2"><Plus /></el-icon>
-                    Добавить кадры
-                  </el-button>
-                </el-upload>
-              </div>
-            </el-card>
 
             <el-card shadow="never" class="!border-gray-100 rounded-xl">
               <template #header>
@@ -263,13 +252,22 @@ const predefineColors = [
   '#1e90ff', '#c71585', '#409EFF', '#67C23A', '#E6A23C', '#F56C6C'
 ]
 
+function getUniqueColor() {
+  const usedColors = new Set(labels.value.map(l => l.color?.toLowerCase()));
+  const availableColors = predefineColors.filter(c => !usedColors.has(c.toLowerCase()));
+  if (availableColors.length > 0) {
+    return availableColors[Math.floor(Math.random() * availableColors.length)];
+  }
+  return '#' + Math.floor(Math.random()*16777215).toString(16).padStart(6, '0');
+}
+
 async function loadData() {
   try {
     loading.value = true
     const [ds, lbs, imgs, st] = await Promise.all([
       datasetsAPI.getById(datasetId),
       labelsAPI.getByDataset(datasetId),
-      imagesAPI.getByDataset(datasetId),
+      imagesAPI.getByDataset(datasetId, { limit: 10000 }),
       datasetsAPI.getStats(datasetId)
     ])
     dataset.value = ds
@@ -281,10 +279,6 @@ async function loadData() {
   } finally {
     loading.value = false
   }
-}
-
-function getImageUrl(path: string) {
-  return imagesAPI.getImageUrl(path)
 }
 
 function goToEditor() {
@@ -300,13 +294,13 @@ function goToEditor() {
 // Label Actions
 function openNewLabelDialog() {
   editingLabelId.value = null
-  labelForm.value = { name: '', color: '#409EFF' }
+  labelForm.value = { name: '', color: getUniqueColor() }
   showLabelDialog.value = true
 }
 
 function openEditLabelDialog(label: Label) {
   editingLabelId.value = label.id
-  labelForm.value = { name: label.name, color: label.color }
+  labelForm.value = { name: label.name, color: label.color || '#409EFF' }
   showLabelDialog.value = true
 }
 
@@ -351,15 +345,6 @@ async function handleFileUpload(file: any) {
   } finally {
     loading.value = false
   }
-}
-
-async function handleDeleteImage(id: number) {
-  try {
-    await ElMessageBox.confirm('Удалить это изображение?', 'Предупреждение', { type: 'warning' })
-    await imagesAPI.delete(id)
-    images.value = images.value.filter(i => i.id !== id)
-    ElMessage.success('Удалено')
-  } catch (e) {}
 }
 
 function formatDate(dateStr: string) {

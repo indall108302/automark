@@ -123,12 +123,18 @@ class StorageService:
         
         # S3 case: download to temp
         cache_dir = self.storage_root / "cache"
-        cache_dir.mkdir(exist_ok=True)
         
-        local_path = cache_dir / Path(relative_path).name
+        local_path = cache_dir / relative_path
+        local_path.parent.mkdir(parents=True, exist_ok=True)
         if not local_path.exists():
-            async with self._get_s3_client() as s3:
-                await s3.download_file(settings.S3_BUCKET, relative_path, str(local_path))
+            try:
+                async with self._get_s3_client() as s3:
+                    await s3.download_file(settings.S3_BUCKET, relative_path, str(local_path))
+            except Exception as e:
+                print(f"WARNING: S3 download_file failed for {relative_path}: {e}. Checking local filesystem fallback.")
+                fallback_path = self.storage_root / relative_path
+                if fallback_path.exists():
+                    return fallback_path
         
         return local_path
 

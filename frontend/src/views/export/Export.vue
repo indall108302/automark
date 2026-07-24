@@ -161,6 +161,7 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { datasetsAPI } from '@/api/datasets'
 import { exportAPI } from '@/api/export'
 import { trainingAPI, type TrainingJob } from '@/api/training'
+import type { ExportFormat } from '@/types/export'
 import { ElMessage } from 'element-plus'
 import { Download, Cpu } from '@element-plus/icons-vue'
 
@@ -172,7 +173,7 @@ const training = ref(false)
 
 const exportForm = ref({
   dataset_id: null as number | null,
-  format: 'yolo',
+  format: 'yolo' as ExportFormat,
   include_images: true
 })
 
@@ -190,11 +191,9 @@ async function loadData() {
     datasets.value = await datasetsAPI.getAll()
     exports.value = await exportAPI.getAll()
     
-    // Refresh training jobs if a dataset is selected or just get latest
     if (exportForm.value.dataset_id) {
        trainingJobs.value = await trainingAPI.getByDataset(exportForm.value.dataset_id)
     } else if (datasets.value.length > 0) {
-       // Just load for the first one for now
        trainingJobs.value = await trainingAPI.getByDataset(datasets.value[0].id)
     }
   } catch (e) {
@@ -221,13 +220,17 @@ async function handleExport() {
 }
 
 async function handleStartTraining() {
-  if (!trainForm.value.dataset_id) return ElMessage.warning('Выберите датасет')
+  if (!trainForm.value.dataset_id) return ElMessage.warning('Выберите датасет для обучения')
   try {
     training.value = true
-    await trainingAPI.create(trainForm.value)
-    ElMessage.success('Обучение запущено')
-    await loadData()
-    startPolling()
+    await trainingAPI.create({
+      dataset_id: trainForm.value.dataset_id,
+      epochs: trainForm.value.epochs,
+      imgsz: trainForm.value.imgsz,
+      batch_size: trainForm.value.batch_size
+    })
+    ElMessage.success('Задание на обучение создано')
+    setTimeout(loadData, 2000)
   } catch (e) {
     ElMessage.error('Ошибка запуска обучения')
   } finally {
@@ -235,61 +238,35 @@ async function handleStartTraining() {
   }
 }
 
-function downloadFile(row: any) {
-  window.open(`/api/v1/export/${row.id}/download`)
+function downloadFile(job: any) {
+  exportAPI.download(job.id)
 }
 
 function downloadWeights(jobId: number, format: 'pt' | 'onnx') {
-  window.open(trainingAPI.getDownloadUrl(jobId, format))
+  const url = trainingAPI.getDownloadUrl(jobId, format)
+  window.open(url, '_blank')
+}
+
+function formatDate(dateStr: string) {
+  if (!dateStr) return ''
+  return new Date(dateStr).toLocaleDateString()
 }
 
 function getStatusType(status: string) {
   switch (status) {
     case 'completed': return 'success'
-    case 'training': return 'warning'
+    case 'training': return 'primary'
     case 'failed': return 'danger'
     default: return 'info'
   }
 }
 
-function formatDate(dateStr: string) {
-  return new Date(dateStr).toLocaleDateString()
-}
-
-function startPolling() {
-  if (pollTimer) return
-  pollTimer = setInterval(async () => {
-    if (!trainForm.value.dataset_id) return
-    trainingJobs.value = await trainingAPI.getByDataset(trainForm.value.dataset_id)
-    
-    const isAnyActive = trainingJobs.value.some(j => 
-      ['pending', 'exporting', 'training'].includes(j.status)
-    )
-    if (!isAnyActive) stopPolling()
-  }, 3000)
-}
-
-function stopPolling() {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
-}
-
 onMounted(() => {
   loadData()
-  startPolling()
+  pollTimer = setInterval(loadData, 5000)
 })
 
-onUnmounted(stopPolling)
+onUnmounted(() => {
+  if (pollTimer) clearInterval(pollTimer)
+})
 </script>
-
-<style scoped>
-.el-card {
-  transition: all 0.3s ease;
-}
-.el-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0,0,0,0.05) !important;
-}
-</style>

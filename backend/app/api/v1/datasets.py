@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form, BackgroundTasks, Query
 import shutil
 import os
 import tempfile
@@ -76,8 +76,7 @@ async def create_dataset_with_file(
 
     if is_video:
         print(f"DEBUG: Starting video processing task for dataset {dataset.id}")
-        from backend.app.workers.video_worker import process_video_task
-        process_video_task.delay(dataset.id, tmp_path)
+        background_tasks.add_task(process_video_background, dataset.id, tmp_path)
     elif filename.endswith(".zip") or content_type == "application/zip":
         print(f"DEBUG: Starting ZIP processing task for dataset {dataset.id}")
         background_tasks.add_task(process_zip_archive, dataset.id, tmp_path)
@@ -85,14 +84,40 @@ async def create_dataset_with_file(
         # If unknown type, cleanup and error
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
-        # We already created the dataset, maybe we should delete it? 
-        # For now just error out so the user knows
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unsupported file type: {file.filename}. Please upload a Video or a ZIP archive."
         )
 
     return dataset
+
+async def process_video_background(dataset_id: int, video_path: str):
+    """Extract frames from video in background task."""
+    from backend.app.db.session import sessionmanager
+    from backend.app.services.video_service import VideoService
+    from backend.app.models.dataset import Dataset
+    
+    if sessionmanager.session_factory is None:
+        sessionmanager.init_db()
+        
+    async with sessionmanager.session_factory() as session:
+        try:
+            print(f"DEBUG: Extracting frames for dataset {dataset_id} from {video_path}")
+            video_service = VideoService(session)
+            frame_count = await video_service.process_video_to_dataset(
+                dataset_id=dataset_id,
+                video_path=video_path
+            )
+            dataset = await session.get(Dataset, dataset_id)
+            if dataset:
+                dataset.is_sequence = True
+                await session.commit()
+            print(f"DEBUG: Successfully extracted {frame_count} frames for dataset {dataset_id}")
+        except Exception as e:
+            print(f"ERROR: Failed to process video for dataset {dataset_id}: {e}")
+        finally:
+            if os.path.exists(video_path):
+                os.unlink(video_path)
 
 async def process_zip_archive(dataset_id: int, zip_path: str):
     """Extract zip and upload images."""
@@ -241,10 +266,10 @@ async def upload_multiple_images(
 
 
 @router.get("/{dataset_id}/images", response_model=List[ImageResponse])
-async def get_dataset_images(
+async def list_dataset_images(
         dataset_id: int,
-        skip: int = 0,
-        limit: int = 10000,
+        skip: int = Query(0, ge=0),
+        limit: int = Query(100, ge=1, le=10000),
         db: AsyncSession = Depends(get_db),
 ):
     """Get list of images in datasets."""

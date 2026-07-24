@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, onUnmounted, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { ref, onMounted, computed, onUnmounted, h, defineComponent } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { imagesAPI } from '@/api/images';
 import { labelsAPI } from '@/api/labels';
 import { datasetsAPI } from '@/api/datasets';
@@ -8,7 +8,7 @@ import { mlApi } from '@/api/ml';
 import { annotationsAPI } from '@/api/annotations';
 import { analysisAPI } from '@/api/analysis';
 import type { Annotation } from '@/types/annotation';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox, ElCheckbox } from 'element-plus';
 import { 
   Delete, 
   VideoPlay, 
@@ -23,6 +23,7 @@ import {
 } from '@element-plus/icons-vue';
 
 const route = useRoute();
+const router = useRouter();
 const datasetId = Number(route.params.datasetId);
 
 // Core State
@@ -46,6 +47,7 @@ const trackingProgress = ref<number>(0);
 const trackingStatus = ref<string>('');
 const trackingAction = ref<string | null>(null);
 let trackingPollTimer: any = null;
+let emptyDatasetPollTimer: any = null;
 
 // Box drawing state
 const isDrawingBox = ref(false);
@@ -56,7 +58,10 @@ const startBoxPoint = ref<{ x: number, y: number } | null>(null);
 const stageConfig = ref({
   width: 800,
   height: 600,
-  scale: 1
+  scale: 1,
+  x: 0,
+  y: 0,
+  draggable: false
 });
 
 // ML Interaction State
@@ -95,6 +100,9 @@ onUnmounted(() => {
   if (trackingPollTimer) {
     clearTimeout(trackingPollTimer);
   }
+  if (emptyDatasetPollTimer) {
+    clearInterval(emptyDatasetPollTimer);
+  }
 });
 
 async function loadInitialData() {
@@ -104,8 +112,8 @@ async function loadInitialData() {
     dataset.value = await datasetsAPI.getById(datasetId);
     
     // Load images
-    const imagesRes = await imagesAPI.getByDataset(datasetId);
-    images.value = imagesRes;
+    const imagesRes = await imagesAPI.getByDataset(datasetId, { limit: 10000 });
+    images.value = imagesRes.sort((a: any, b: any) => a.original_filename.localeCompare(b.original_filename));
     
     // Load labels
     const labelsRes = await labelsAPI.getByDataset(datasetId);
@@ -116,21 +124,57 @@ async function loadInitialData() {
 
     if (images.value.length > 0) {
       loadImage(images.value[0].file_path, images.value[0].id);
-    } else {
-      // If empty, poll for dataset metadata too
-      const pollInterval = setInterval(async () => {
-        dataset.value = await datasetsAPI.getById(datasetId);
-        const freshImages = await imagesAPI.getByDataset(datasetId);
-        if (freshImages.length > 0) {
-          images.value = freshImages;
-          loadImage(images.value[0].file_path, images.value[0].id);
-          clearInterval(pollInterval);
-        }
-      }, 3000);
-      onUnmounted(() => clearInterval(pollInterval));
     }
+    
+    // Always start polling to fetch new frames if video is still being extracted
+    let noChangeCount = 0;
+    emptyDatasetPollTimer = setInterval(() => {
+      imagesAPI.getByDataset(datasetId, { limit: 10000 })
+        .then((freshImages) => {
+          if (freshImages && freshImages.length > 0) {
+            const sortedFresh = freshImages.sort((a: any, b: any) => a.original_filename.localeCompare(b.original_filename));
+            if (sortedFresh.length > images.value.length) {
+              const wasEmpty = images.value.length === 0;
+              images.value = sortedFresh;
+              noChangeCount = 0;
+              if (wasEmpty) {
+                loadImage(images.value[0].file_path, images.value[0].id);
+              }
+            } else {
+              noChangeCount++;
+              if (noChangeCount >= 3) {
+                // No new frames for 9 seconds, assume extraction is done
+                if (emptyDatasetPollTimer) {
+                  clearInterval(emptyDatasetPollTimer);
+                  emptyDatasetPollTimer = null;
+                }
+              }
+            }
+          } else {
+            noChangeCount++;
+            if (noChangeCount >= 3) {
+              if (emptyDatasetPollTimer) {
+                clearInterval(emptyDatasetPollTimer);
+                emptyDatasetPollTimer = null;
+              }
+            }
+          }
+        })
+        .catch(() => {
+          // Dataset deleted or error, stop polling gracefully
+          if (emptyDatasetPollTimer) {
+            clearInterval(emptyDatasetPollTimer);
+            emptyDatasetPollTimer = null;
+          }
+        });
+    }, 3000);
   } catch (err) {
-    ElMessage.error('Ошибка при загрузке данных');
+    if (emptyDatasetPollTimer) {
+      clearInterval(emptyDatasetPollTimer);
+      emptyDatasetPollTimer = null;
+    }
+    ElMessage.error('Датасет не найден или был удален');
+    router.push('/datasets');
   } finally {
     loading.value = false;
   }
@@ -180,22 +224,54 @@ function fitImageToStage(img: HTMLImageElement) {
   stageConfig.value.width = img.width * ratio;
   stageConfig.value.height = img.height * ratio;
   stageConfig.value.scale = ratio;
+  stageConfig.value.x = 0;
+  stageConfig.value.y = 0;
   console.log('Fitted image:', { width: stageConfig.value.width, height: stageConfig.value.height, scale: ratio });
+}
+
+// Zoom logic
+function handleWheel(e: any) {
+  e.evt.preventDefault();
+  const scaleBy = 1.1;
+  const stage = e.target.getStage();
+  const oldScale = stage.scaleX();
+  const pointer = stage.getPointerPosition();
+  if (!pointer) return;
+
+  const mousePointTo = {
+    x: (pointer.x - stage.x()) / oldScale,
+    y: (pointer.y - stage.y()) / oldScale,
+  };
+
+  const direction = e.evt.deltaY > 0 ? -1 : 1;
+  const newScale = direction > 0 ? oldScale * scaleBy : oldScale / scaleBy;
+  
+  stageConfig.value.scale = newScale;
+  stageConfig.value.x = pointer.x - mousePointTo.x * newScale;
+  stageConfig.value.y = pointer.y - mousePointTo.y * newScale;
 }
 
 // Interaction Logic
 async function handleCanvasMouseDown(e: any) {
+  // Allow panning on middle click
+  if (e.evt.button === 1) {
+    stageConfig.value.draggable = true;
+    return;
+  }
   if (!currentImage.value) return;
   if (currentMode.value !== 'edit' && !selectedLabelId.value) {
-    ElMessage.warning('Сначала выберите класс');
-    return;
+    if (labels.value.length > 0) {
+      selectedLabelId.value = labels.value[0].id;
+    } else {
+      ElMessage.warning('Сначала создайте класс разметки');
+      return;
+    }
   }
   
   const stage = e.target.getStage();
   const pointerPos = stage.getRelativePointerPosition();
-  const scale = stageConfig.value.scale;
-  const imgX = pointerPos.x / scale;
-  const imgY = pointerPos.y / scale;
+  const imgX = pointerPos.x;
+  const imgY = pointerPos.y;
   const isRightClick = e.evt.button === 2;
   
   if (currentMode.value === 'box') {
@@ -207,7 +283,7 @@ async function handleCanvasMouseDown(e: any) {
   } else if (currentMode.value === 'sam2') {
     // Left click = current type, Right click = always negative
     const promptLabel = isRightClick ? 0 : currentPromptType.value;
-    console.log('SAM2 Prompt:', isRightClick ? 'Negative (Right Click)' : 'Current Type', 'at:', { imgX, imgY });
+    console.log('SAM2.1 Prompt:', isRightClick ? 'Negative (Right Click)' : 'Current Type', 'at:', { imgX, imgY });
     points.value.push({ x: imgX, y: imgY, label: promptLabel });
     await getPrediction();
   } else if (currentMode.value === 'edit') {
@@ -225,16 +301,19 @@ function handleCanvasMouseMove(e: any) {
   if (currentMode.value === 'box' && isDrawingBox.value && startBoxPoint.value && drawingBox.value) {
     const stage = e.target.getStage();
     const pointerPos = stage.getRelativePointerPosition();
-    const scale = stageConfig.value.scale;
-    const imgX = pointerPos.x / scale;
-    const imgY = pointerPos.y / scale;
+    const imgX = pointerPos.x;
+    const imgY = pointerPos.y;
     
     drawingBox.value.width = imgX - startBoxPoint.value.x;
     drawingBox.value.height = imgY - startBoxPoint.value.y;
   }
 }
 
-async function handleCanvasMouseUp() {
+async function handleCanvasMouseUp(e: any) {
+  if (e.evt.button === 1) {
+    stageConfig.value.draggable = false;
+    return;
+  }
   if (currentMode.value === 'box' && isDrawingBox.value && drawingBox.value) {
     isDrawingBox.value = false;
     
@@ -256,10 +335,7 @@ async function handleCanvasMouseUp() {
   }
 }
 
-const currentLabelName = computed(() => {
-  const l = labels.value.find(x => x.id === selectedLabelId.value);
-  return l ? l.name : '';
-});
+
 
 async function getPrediction(activeBox: any = null) {
   if (points.value.length === 0 && !activeBox) return;
@@ -289,14 +365,11 @@ async function getPrediction(activeBox: any = null) {
     
     if (res && res.mask_polygon) {
       polygon.value = res.mask_polygon;
-      // If we used a box, we might want to switch to sam2 mode to allow refinement with points
-      if (activeBox) {
-        currentMode.value = 'sam2';
-      }
     }
-  } catch (err) {
-    console.error('SAM2 Error:', err);
-    ElMessage.error('Ошибка SAM2');
+  } catch (err: any) {
+    console.error('SAM2.1 Error:', err);
+    const msg = err.response?.data?.detail || err.message || 'Ошибка SAM2.1';
+    ElMessage.error(`Ошибка SAM2.1: ${msg}`);
   }
 }
 
@@ -319,11 +392,8 @@ async function saveAnnotation() {
     savedAnnotations.value.push(newAnnot);
     currentImage.value.is_annotated = true;
     ElMessage.success('Сохранено');
-    
-    // Don't clear points if we might want to track them immediately
-    if (!isSequence.value) {
-      clearPoints();
-    }
+    // Clear points after saving, as requested by the user
+    clearPoints();
   } catch (err) {
     ElMessage.error('Не удалось сохранить');
   }
@@ -430,39 +500,55 @@ async function startTracking() {
         trackingPrompts.push({
           frame_idx: frameIdx,
           box: [geom.x, geom.y, geom.x + geom.width, geom.y + geom.height],
-          obj_id: annot.attributes?.obj_id || 1
+          obj_id: annot.id,
+          label_id: annot.label_id
         });
       } else if (annot.type === 'polygon') {
         const geom = annot.geometry as any;
-        // For polygons, we use the bounding box as a robust prompt for SAM2
         const pts = geom.points;
         if (pts && pts.length > 0) {
-          const xs = pts.map((p: any) => p[0]);
-          const ys = pts.map((p: any) => p[1]);
           trackingPrompts.push({
             frame_idx: frameIdx,
-            box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
-            obj_id: annot.attributes?.obj_id || 1
+            polygon: pts,
+            obj_id: annot.id,
+            label_id: annot.label_id
           });
         }
       }
     }
 
-    // 2. Add current temporary points (active SAM2 session) if they exist
-    if (points.value.length > 0) {
-      trackingPrompts.push({
+    // 2. Add current temporary points (active SAM2.1 session) if they exist
+    if (points.value.length > 0 || (currentMode.value === 'box' && drawingBox.value)) {
+      if (!selectedLabelId.value) {
+        ElMessage.warning('Сначала выберите класс для активных точек или бокса');
+        isTracking.value = false;
+        return;
+      }
+      
+      let promptObj: any = {
         frame_idx: currentImageIndex.value,
-        points: points.value.map(p => [p.x, p.y]),
-        labels: points.value.map(p => p.label),
-        obj_id: 1
-      });
+        obj_id: Math.floor(Math.random() * 1000000) + 10000,
+        label_id: selectedLabelId.value
+      };
+      
+      if (points.value.length > 0) {
+        promptObj.points = points.value.map(p => [p.x, p.y]);
+        promptObj.labels = points.value.map(p => p.label);
+      } else if (drawingBox.value) {
+        let { x, y, width, height } = drawingBox.value;
+        if (width < 0) { x += width; width = Math.abs(width); }
+        if (height < 0) { y += height; height = Math.abs(height); }
+        promptObj.box = [x, y, x + width, y + height];
+      }
+      
+      trackingPrompts.push(promptObj);
     }
 
     if (trackingPrompts.length === 0) {
-      return ElMessage.warning('Сначала разметьте объект (точками SAM2 или сохраните хотя бы один Box)');
+      return ElMessage.warning('Сначала разметьте объект (точками SAM2.1 или сохраните хотя бы один Box)');
     }
     
-    // Sort prompts by frame index (SAM2 prefers this)
+    // Sort prompts by frame index (SAM2.1 prefers this)
     trackingPrompts.sort((a, b) => a.frame_idx - b.frame_idx);
 
     const response = await mlApi.track({
@@ -494,7 +580,7 @@ async function pollTrackingProgress() {
     const progress = await analysisAPI.jobs.getProgress(trackingJobId.value);
     trackingProgress.value = progress.progress_percentage;
     trackingStatus.value = progress.status;
-    trackingAction.value = progress.current_action;
+    trackingAction.value = progress.current_action ?? null;
     
     if (progress.status === 'completed' || progress.status === 'failed') {
       if (progress.status === 'completed') {
@@ -555,12 +641,12 @@ function handleKeyDown(e: KeyboardEvent) {
   if (e.code === 'KeyQ' || e.key === 'q' || e.key === 'Q' || e.key === 'й' || e.key === 'Й') {
     currentMode.value = 'sam2';
     currentPromptType.value = 1;
-    // console.log('Switched to SAM2 Positive Mode');
+    // console.log('Switched to SAM2.1 Positive Mode');
   }
   if (e.code === 'KeyW' || e.key === 'w' || e.key === 'W' || e.key === 'ц' || e.key === 'Ц') {
     currentMode.value = 'sam2';
     currentPromptType.value = 0;
-    // console.log('Switched to SAM2 Negative Mode');
+    // console.log('Switched to SAM2.1 Negative Mode');
   }
   
   if (e.code === 'KeyA' || e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft' || e.key === 'ф' || e.key === 'Ф') {
@@ -577,8 +663,18 @@ const isAutoFlow = ref(false);
 const labelForm = ref({ name: '', color: '#409EFF' });
 const predefineColors = ['#ff4500', '#ff8c00', '#ffd700', '#90ee90', '#00ced1', '#1e90ff', '#c71585', '#409EFF', '#67C23A', '#E6A23C', '#F56C6C'];
 
+function getUniqueColor() {
+  const usedColors = new Set(labels.value.map(l => l.color?.toLowerCase()));
+  const availableColors = predefineColors.filter(c => !usedColors.has(c.toLowerCase()));
+  if (availableColors.length > 0) {
+    return availableColors[Math.floor(Math.random() * availableColors.length)];
+  }
+  // Fallback to a random color if all predefined are used
+  return '#' + Math.floor(Math.random()*16777215).toString(16).padStart(6, '0');
+}
+
 function openNewLabelDialog(autoFlow = false) {
-  labelForm.value = { name: '', color: '#409EFF' };
+  labelForm.value = { name: '', color: getUniqueColor() };
   isAutoFlow.value = autoFlow;
   showLabelDialog.value = true;
 }
@@ -610,6 +706,70 @@ async function handleCreateLabel() {
     ElMessage.error('Ошибка при создании класса');
   }
 }
+
+import { imagesAPI } from '@/api/images';
+
+const skipDeleteConfirm = ref(false);
+
+async function deleteCurrentImage() {
+  if (!currentImage.value) return;
+  
+  try {
+    if (!skipDeleteConfirm.value) {
+      let localSkipValue = false;
+      const DeleteMessage = defineComponent({
+        setup() {
+          const checked = ref(false);
+          return () => h('div', null, [
+            h('p', null, 'Вы уверены, что хотите удалить этот кадр из датасета? Это действие необратимо.'),
+            h(ElCheckbox, {
+              modelValue: checked.value,
+              'onUpdate:modelValue': (val: boolean) => { 
+                checked.value = val; 
+                localSkipValue = val; 
+              },
+              style: 'margin-top: 10px;'
+            }, () => 'Больше не спрашивать')
+          ])
+        }
+      });
+
+      await ElMessageBox({
+        title: 'Удаление кадра',
+        message: h(DeleteMessage),
+        showCancelButton: true,
+        confirmButtonText: 'Удалить',
+        cancelButtonText: 'Отмена',
+        type: 'warning',
+      });
+      
+      if (localSkipValue) {
+        skipDeleteConfirm.value = true;
+      }
+    }
+    
+    await imagesAPI.delete(currentImage.value.id);
+    ElMessage.success('Кадр удален');
+    
+    // Remove from local array
+    images.value.splice(currentImageIndex.value, 1);
+    
+    if (images.value.length === 0) {
+      // No more images, go back
+      window.location.href = '/datasets';
+    } else {
+      // Adjust index if we deleted the last one
+      if (currentImageIndex.value >= images.value.length) {
+        currentImageIndex.value = images.value.length - 1;
+      }
+      loadImage(currentImage.value.file_path, currentImage.value.id);
+    }
+  } catch (e: any) {
+    if (e !== 'cancel') {
+      ElMessage.error('Не удалось удалить кадр');
+    }
+  }
+}
 </script>
 
 <template>
@@ -630,14 +790,14 @@ async function handleCreateLabel() {
             <el-button size="small" :icon="ArrowLeft" @click="prevImage" :disabled="currentImageIndex === 0" circle class="mr-2" />
             Кадр: {{ currentImageIndex + 1 }} / {{ images.length }} | {{ currentImage.original_filename }}
             <el-button size="small" :icon="ArrowRight" @click="nextImage" :disabled="currentImageIndex === images.length - 1" circle class="ml-2" />
+            <el-button size="small" type="danger" :icon="Delete" @click="deleteCurrentImage" circle class="ml-4" title="Удалить кадр" />
           </div>
         </div>
       </div>
-      <div class="canvas-toolbar">
-        <el-radio-group v-model="currentMode" size="small">
-          <el-radio-button label="sam2">SAM2</el-radio-button>
-          <el-radio-button label="box">Box</el-radio-button>
-          <el-radio-button label="edit">Edit</el-radio-button>
+      <div class="canvas-toolbar flex flex-wrap gap-2 items-center">
+        <el-radio-group v-model="currentMode" size="large">
+          <el-radio-button label="sam2">Умная разметка</el-radio-button>
+          <el-radio-button label="box">Box (BBox)</el-radio-button>
         </el-radio-group>
 
         <el-radio-group v-model="currentPromptType" size="small" v-if="currentMode === 'sam2'" class="ml-4">
@@ -649,20 +809,20 @@ async function handleCreateLabel() {
           </el-radio-button>
         </el-radio-group>
         
-        <div class="flex gap-2 ml-auto">
+        <div class="flex gap-2 ml-auto items-center">
           <el-button v-if="currentMode === 'edit'" type="danger" size="small" :icon="Delete" :disabled="!selectedAnnotationId" @click="deleteSelectedAnnotation">Удалить</el-button>
           <el-button type="info" size="small" :icon="Delete" @click="clearPoints">Сброс точек</el-button>
-          <el-button v-if="currentMode === 'sam2'" type="success" size="small" :icon="Check" @click="saveAnnotation">Сохранить SAM2</el-button>
+          <el-button v-if="currentMode === 'sam2' || currentMode === 'box'" type="success" size="small" :icon="Check" @click="saveAnnotation">Сохранить объекты</el-button>
           
           <el-button 
-            v-if="isSequence && currentMode === 'sam2'" 
+            v-if="isSequence && (currentMode === 'sam2' || currentMode === 'box')" 
             type="warning" 
             size="small" 
             :icon="VideoPlay" 
             @click="startTracking" 
             :loading="isTracking"
           >
-            Track Object
+            Разметить на следующих кадрах
           </el-button>
         </div>
       </div>
@@ -671,10 +831,12 @@ async function handleCreateLabel() {
         <v-stage 
           ref="stage" 
           :config="{...stageConfig, scale: {x: stageConfig.scale, y: stageConfig.scale}}"
+          @wheel="handleWheel"
           @mousedown="handleCanvasMouseDown"
           @mousemove="handleCanvasMouseMove"
           @mouseup="handleCanvasMouseUp"
           @contextmenu="handleContextMenu"
+          @dragend="(e: any) => { stageConfig.x = e.target.x(); stageConfig.y = e.target.y(); }"
         >
           <v-layer>
             <!-- Image Background -->
@@ -732,14 +894,14 @@ async function handleCreateLabel() {
                 </template>
             </template>
 
-            <!-- SAM2 Preview Mask -->
+            <!-- Preview Mask -->
             <v-line 
               v-if="polygon.length > 0"
               :config="{
                 points: polygon.flatMap(p => [p[0], p[1]]),
-                fill: 'rgba(64, 158, 255, 0.4)',
-                stroke: '#409EFF',
-                strokeWidth: 2 / stageConfig.scale,
+                fill: (selectedLabelId ? getLabelColor(selectedLabelId) : '#409EFF') + '60',
+                stroke: selectedLabelId ? getLabelColor(selectedLabelId) : '#409EFF',
+                strokeWidth: 3 / stageConfig.scale,
                 closed: true,
                 listening: false
               }" 
@@ -765,25 +927,18 @@ async function handleCreateLabel() {
                 :config="{
                   x: p.x,
                   y: p.y,
-                  radius: 6 / stageConfig.scale,
+                  radius: 4 / stageConfig.scale,
                   fill: p.label === 1 ? '#67C23A' : '#F56C6C',
-                  stroke: '#111',
-                  strokeWidth: 1.5 / stageConfig.scale,
-                  shadowBlur: 2 / stageConfig.scale
+                  stroke: '#ffffff',
+                  strokeWidth: 1.2 / stageConfig.scale
                 }"
               />
-              <v-text 
+              <v-circle 
                 :config="{
-                  x: p.x - 40 / stageConfig.scale,
-                  y: p.y - 25 / stageConfig.scale,
-                  text: `${currentLabelName} ${p.label === 1 ? '+' : '-'}`,
-                  fontSize: 11 / stageConfig.scale,
-                  fill: 'white',
-                  fontStyle: 'bold',
-                  shadowColor: 'black',
-                  shadowBlur: 3 / stageConfig.scale,
-                  align: 'center',
-                  width: 80 / stageConfig.scale
+                  x: p.x,
+                  y: p.y,
+                  radius: 1.5 / stageConfig.scale,
+                  fill: '#ffffff'
                 }"
               />
             </template>
@@ -856,7 +1011,7 @@ async function handleCreateLabel() {
         <p class="text-xs text-gray-400">A / D - Навигация (Кадры)</p>
         <p class="text-xs text-gray-400">ESC - Сброс / Снятие выделения</p>
         <p class="text-xs text-gray-400">Del - Удалить аннотацию</p>
-        <p class="text-xs text-gray-400">Q / W - Тип точки SAM2 (+/-)</p>
+        <p class="text-xs text-gray-400">Q / W - Тип точки (+/-)</p>
       </div>
     </div>
 
@@ -886,7 +1041,7 @@ async function handleCreateLabel() {
     <!-- Tracking Progress Dialog -->
     <el-dialog
       v-model="trackingProgressDialog"
-      title="Прогресс трекинга (SAM2)"
+      title="Прогресс трекинга"
       width="400px"
       :close-on-click-modal="false"
       :close-on-press-escape="false"
