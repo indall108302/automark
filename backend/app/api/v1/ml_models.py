@@ -145,3 +145,37 @@ async def delete_ml_model(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Model with id {model_id} not found"
         )
+
+from backend.app.schemas.ml_model import NetworkExportRequest
+import httpx
+
+@router.post("/{model_id}/export-network")
+async def export_network(
+        model_id: int,
+        request: NetworkExportRequest,
+        db: AsyncSession = Depends(get_db),
+):
+    """Send model file to another device via network."""
+    service = MLModelService(db)
+    model = await service.get_model(model_id)
+    if not model:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Model with id {model_id} not found"
+        )
+    
+    file_path = Path(settings.STORAGE_PATH) / model.model_path
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="Model file not found on disk")
+        
+    try:
+        # We assume the target accepts a multipart/form-data file upload.
+        async with httpx.AsyncClient(timeout=300.0) as client:
+            with open(file_path, "rb") as f:
+                files = {'file': (file_path.name, f, 'application/octet-stream')}
+                response = await client.post(request.target_url, files=files)
+                response.raise_for_status()
+                
+        return {"message": f"Successfully sent weights to {request.target_url}"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to send to {request.target_url}: {str(e)}")

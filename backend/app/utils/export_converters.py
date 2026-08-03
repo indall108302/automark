@@ -114,7 +114,8 @@ class YOLOConverter:
             annotation: Dict,
             image_width: int,
             image_height: int,
-            label_id_to_class: Dict[int, int]
+            label_id_to_class: Dict[int, int],
+            yolo_mode: str = "segmentation"
     ) -> str:
         """
         Convert single annotation to YOLO format.
@@ -127,13 +128,28 @@ class YOLOConverter:
 
         class_id = label_id_to_class[label_id]
         
-        if annotation["type"] == "bbox":
+        if annotation["type"] == "bbox" or (annotation["type"] == "polygon" and yolo_mode == "bbox"):
             # YOLO format: <class_id> <x_center> <y_center> <width> <height>
             geom = annotation["geometry"]
-            x = geom["x"]
-            y = geom["y"]
-            w = geom["width"]
-            h = geom["height"]
+            if annotation["type"] == "polygon":
+                points = geom["points"]
+                if not points:
+                    return None
+                if len(points) > 0 and isinstance(points[0], (int, float)):
+                    xs = points[0::2]
+                    ys = points[1::2]
+                else:
+                    xs = [p[0] for p in points]
+                    ys = [p[1] for p in points]
+                x = min(xs)
+                y = min(ys)
+                w = max(xs) - x
+                h = max(ys) - y
+            else:
+                x = geom["x"]
+                y = geom["y"]
+                w = geom["width"]
+                h = geom["height"]
 
             x_center = (x + w / 2) / image_width
             y_center = (y + h / 2) / image_height
@@ -149,10 +165,19 @@ class YOLOConverter:
                 return None
                 
             coords = []
-            for pt in points:
-                nx = pt[0] / image_width
-                ny = pt[1] / image_height
-                coords.append(f"{nx:.6f} {ny:.6f}")
+            if len(points) > 0 and isinstance(points[0], (int, float)):
+                # Flat array: [x1, y1, x2, y2, ...]
+                for i in range(0, len(points), 2):
+                    if i + 1 < len(points):
+                        nx = points[i] / image_width
+                        ny = points[i+1] / image_height
+                        coords.append(f"{nx:.6f} {ny:.6f}")
+            else:
+                # Nested array: [[x1, y1], [x2, y2], ...]
+                for pt in points:
+                    nx = pt[0] / image_width
+                    ny = pt[1] / image_height
+                    coords.append(f"{nx:.6f} {ny:.6f}")
             
             return f"{class_id} {' '.join(coords)}"
 

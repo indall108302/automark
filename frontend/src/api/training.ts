@@ -27,5 +27,16 @@ export const trainingAPI = {
   getDownloadUrl: (jobId: number, format: 'pt' | 'onnx') => {
     const baseUrl = import.meta.env.VITE_API_BASE_URL
     return `${baseUrl}/training/${jobId}/download/${format}`
-  }
+  },
+  
+  getChartUrl: (jobId: number, chartName: string) => {
+    const baseUrl = import.meta.env.VITE_API_BASE_URL
+    return `${baseUrl}/training/${jobId}/chart/${chartName}`
+  },
+  
+  autoLabel: (datasetId: number) => 
+    post<{ id: number; celery_task_id: string }>(`/training/auto-label/${datasetId}`, {}),
+    
+  registerModel: (jobId: number) => 
+    post<{ status: string; model_id?: number }>(`/training/${jobId}/register`, {})
 }

@@ -25,12 +25,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/editor/AnnotationEditor.vue'),
     meta: { title: 'Annotation Editor' },
   },
-  {
-    path: '/analysis',
-    name: 'analysis',
-    component: () => import('@/views/analysis/Analysis.vue'),
-    meta: { title: 'AI Analysis' },
-  },
+
   {
     path: '/export',
     name: 'export',

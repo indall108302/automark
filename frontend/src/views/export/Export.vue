@@ -29,9 +29,25 @@
             </el-form-item>
 
             <el-form-item label="Формат данных">
-              <el-radio-group v-model="exportForm.format" class="w-full">
-                <el-radio border label="yolo" class="m-0 mb-2 w-full">YOLOv11 Segmentation</el-radio>
-                <el-radio border label="coco" class="m-0 w-full">MS COCO (JSON)</el-radio>
+              <el-radio-group v-model="exportForm.format" class="w-full flex-col items-start gap-3">
+                <el-radio border label="yolo" class="m-0 w-full h-auto py-3 px-4">
+                  <div class="font-bold">YOLOv11 Segmentation</div>
+                  <div class="text-xs text-gray-500 font-normal whitespace-normal mt-1 leading-snug">
+                    Формат для задач сегментации, состоящий из полигонов (масок). Идеально подходит для точного выделения контуров объектов.
+                  </div>
+                </el-radio>
+                <el-radio border label="yolo_bbox" class="m-0 w-full h-auto py-3 px-4">
+                  <div class="font-bold">YOLOv11 BBOX (Детекция)</div>
+                  <div class="text-xs text-gray-500 font-normal whitespace-normal mt-1 leading-snug">
+                    Классический формат YOLO с прямоугольными рамками. Оптимален, если нужно только определять положение объекта без точных контуров.
+                  </div>
+                </el-radio>
+                <el-radio border label="coco" class="m-0 w-full h-auto py-3 px-4">
+                  <div class="font-bold">MS COCO (JSON)</div>
+                  <div class="text-xs text-gray-500 font-normal whitespace-normal mt-1 leading-snug">
+                    Универсальный формат хранения всей разметки в одном JSON файле. Поддерживается множеством сторонних инструментов (MMDetection, Detectron2).
+                  </div>
+                </el-radio>
               </el-radio-group>
             </el-form-item>
 
@@ -46,6 +62,50 @@
           </el-form>
         </el-card>
 
+
+        <!-- Отправка весов по сети -->
+        <el-card shadow="never" class="rounded-xl border-gray-100">
+          <template #header>
+            <div class="flex items-center">
+              <el-icon class="mr-2 text-purple-500"><Connection /></el-icon>
+              <span class="font-bold">Сетевая отправка весов</span>
+            </div>
+          </template>
+          <el-form :model="networkExportForm" label-position="top">
+            <el-form-item label="Выберите модель" required>
+              <el-select v-model="networkExportForm.model_id" placeholder="Выберите модель YOLO" class="w-full" size="large">
+                <el-option 
+                  v-for="model in trainedModels" 
+                  :key="model.id" 
+                  :label="model.display_name" 
+                  :value="model.id" 
+                />
+              </el-select>
+              <div v-if="trainedModels.length === 0" class="text-xs text-gray-500 mt-2">
+                У вас пока нет обученных в сервисе моделей.
+              </div>
+            </el-form-item>
+
+            <el-form-item label="Целевой адрес (URL / IP:PORT)" required>
+              <el-input 
+                v-model="networkExportForm.target_url" 
+                placeholder="http://192.168.1.100:5000/upload" 
+                clearable
+              />
+            </el-form-item>
+
+            <el-button 
+              type="primary" 
+              class="w-full py-6" 
+              color="#8b5cf6"
+              :loading="sendingWeights"
+              @click="handleNetworkExport"
+            >
+              Отправить веса (.pt)
+            </el-button>
+          </el-form>
+        </el-card>
+
         <!-- Настройки обучения -->
         <el-card shadow="never" class="rounded-xl border-gray-100">
           <template #header>
@@ -56,7 +116,7 @@
           </template>
           <el-form :model="trainForm" label-position="top">
             <el-form-item label="Датасет для обучения" required>
-              <el-select v-model="trainForm.dataset_id" placeholder="Выберите датасет" class="w-full" size="large">
+              <el-select v-model="trainForm.dataset_id" placeholder="Выберите датасет" class="w-full" size="large" @change="loadData">
                 <el-option 
                   v-for="ds in datasets" 
                   :key="ds.id" 
@@ -97,6 +157,7 @@
         <el-card shadow="never" class="rounded-xl border-gray-100">
           <template #header>Готовые датасеты</template>
           <el-table :data="exports" empty-text="Нет доступных файлов" size="small">
+            <el-table-column prop="id" label="ID" width="60" />
             <el-table-column prop="created_at" label="Дата" width="100">
               <template #default="{ row }">{{ formatDate(row.created_at) }}</template>
             </el-table-column>
@@ -118,6 +179,10 @@
         <el-card shadow="never" class="rounded-xl border-gray-100">
           <template #header>Обученные модели</template>
           <el-table :data="trainingJobs" empty-text="Нет обученных моделей" size="small">
+            <el-table-column prop="id" label="ID" width="60" />
+            <el-table-column label="Дата" width="100">
+              <template #default="{ row }">{{ formatDate(row.created_at) }}</template>
+            </el-table-column>
             <el-table-column label="Статус" width="120">
               <template #default="{ row }">
                 <div class="flex flex-col">
@@ -133,7 +198,13 @@
             </el-table-column>
             <el-table-column label="Результаты">
               <template #default="{ row }">
-                <div v-if="row.status === 'completed'" class="flex gap-2">
+                <div v-if="row.status === 'completed'" class="flex gap-2 flex-wrap">
+                  <el-button type="warning" size="small" plain @click="handleRegisterModel(row)">
+                    Загрузить в систему
+                  </el-button>
+                  <el-button v-if="row.metrics && row.metrics.charts" type="info" size="small" plain @click="viewMetrics(row)">
+                    Метрики
+                  </el-button>
                   <el-button type="success" size="small" plain @click="downloadWeights(row.id, 'onnx')">
                     ONNX
                   </el-button>
@@ -153,23 +224,116 @@
         </el-card>
       </div>
     </div>
+<!-- Модальное окно метрик -->
+    <el-dialog
+      v-model="showMetricsDialog"
+      title="Результаты обучения модели"
+      width="800px"
+      align-center
+    >
+      <div v-if="activeMetricsJob" class="flex flex-col gap-6">
+        <el-descriptions title="Качество модели (mAP)" :column="2" border>
+          <el-descriptions-item label="Детекция (mAP50)">
+            <el-tag type="success" size="large" effect="dark">{{ formatMetric(activeMetricsJob.metrics['metrics/mAP50(B)']) }}</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="Детекция (mAP50-95)">
+            <el-tag type="info" size="large">{{ formatMetric(activeMetricsJob.metrics['metrics/mAP50-95(B)']) }}</el-tag>
+          </el-descriptions-item>
+          
+          <el-descriptions-item label="Сегментация (mAP50)">
+            <el-tag type="success" size="large" effect="dark">{{ formatMetric(activeMetricsJob.metrics['metrics/mAP50(M)']) }}</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="Сегментация (mAP50-95)">
+            <el-tag type="info" size="large">{{ formatMetric(activeMetricsJob.metrics['metrics/mAP50-95(M)']) }}</el-tag>
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <div v-if="activeMetricsJob.metrics.charts" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div v-for="chart in activeMetricsJob.metrics.charts" :key="chart" class="flex flex-col gap-2">
+            <span class="text-sm font-medium text-gray-700">{{ formatChartName(chart) }}</span>
+            <el-image 
+              :src="trainingAPI.getChartUrl(activeMetricsJob.id, chart)" 
+              fit="contain"
+              class="w-full rounded border bg-gray-50"
+              :preview-src-list="[trainingAPI.getChartUrl(activeMetricsJob.id, chart)]"
+            >
+              <template #error>
+                <div class="flex items-center justify-center h-48 bg-gray-100 text-gray-400">
+                  <el-icon class="text-3xl"><Picture /></el-icon>
+                </div>
+              </template>
+            </el-image>
+          </div>
+        </div>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { datasetsAPI } from '@/api/datasets'
 import { exportAPI } from '@/api/export'
 import { trainingAPI, type TrainingJob } from '@/api/training'
 import type { ExportFormat } from '@/types/export'
 import { ElMessage } from 'element-plus'
-import { Download, Cpu } from '@element-plus/icons-vue'
+import { Download, Cpu, Connection, Picture } from '@element-plus/icons-vue'
+import { modelsAPI, type MLModel } from '@/api/ml'
 
 const datasets = ref<any[]>([])
 const exports = ref<any[]>([])
 const trainingJobs = ref<TrainingJob[]>([])
 const exporting = ref(false)
 const training = ref(false)
+const showMetricsDialog = ref(false)
+const activeMetricsJob = ref<TrainingJob | null>(null)
+
+async function handleRegisterModel(job: TrainingJob) {
+  try {
+    const res = await trainingAPI.registerModel(job.id)
+    if (res.status === 'already_registered') {
+      ElMessage.info('Модель уже была загружена в систему')
+    } else {
+      ElMessage.success('Модель успешно загружена! Теперь её можно использовать для авторазметки.')
+    }
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.detail || 'Ошибка при загрузке модели')
+  }
+}
+
+function viewMetrics(job: TrainingJob) {
+  activeMetricsJob.value = job
+  showMetricsDialog.value = true
+}
+
+function formatChartName(filename: string) {
+  if (filename === 'results.png') return 'Кривые обучения и метрики'
+  if (filename === 'confusion_matrix.png') return 'Матрица ошибок'
+  if (filename.startsWith('val_batch') && filename.endsWith('pred.jpg')) {
+    const match = filename.match(/val_batch(\d+)_pred/)
+    const batch = match ? match[1] : '?'
+    return `Предсказания на валидации (Батч ${batch})`
+  }
+  return filename
+}
+
+function formatMetric(val: any) {
+  if (typeof val === 'number') {
+    return (val * 100).toFixed(1) + '%'
+  }
+  return val || '-'
+}
+
+const models = ref<MLModel[]>([])
+const trainedModels = computed(() => {
+  return models.value.filter(m => m.name && m.name.startsWith('trained_job_'))
+})
+const sendingWeights = ref(false)
+const networkExportForm = ref({
+  model_id: null as number | null,
+  target_url: ''
+})
+
 
 const exportForm = ref({
   dataset_id: null as number | null,
@@ -190,9 +354,10 @@ async function loadData() {
   try {
     datasets.value = await datasetsAPI.getAll()
     exports.value = await exportAPI.getAll()
+    models.value = await modelsAPI.getAll()
     
-    if (exportForm.value.dataset_id) {
-       trainingJobs.value = await trainingAPI.getByDataset(exportForm.value.dataset_id)
+    if (trainForm.value.dataset_id) {
+       trainingJobs.value = await trainingAPI.getByDataset(trainForm.value.dataset_id)
     } else if (datasets.value.length > 0) {
        trainingJobs.value = await trainingAPI.getByDataset(datasets.value[0].id)
     }
@@ -201,15 +366,41 @@ async function loadData() {
   }
 }
 
+
+async function handleNetworkExport() {
+  if (!networkExportForm.value.model_id) return ElMessage.warning('Выберите модель')
+  if (!networkExportForm.value.target_url) return ElMessage.warning('Введите целевой адрес')
+  
+  try {
+    sendingWeights.value = true
+    await modelsAPI.exportNetwork(networkExportForm.value.model_id, networkExportForm.value.target_url)
+    ElMessage.success('Файл весов успешно отправлен!')
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.detail || 'Ошибка отправки файла по сети')
+  } finally {
+    sendingWeights.value = false
+  }
+}
+
 async function handleExport() {
   if (!exportForm.value.dataset_id) return ElMessage.warning('Выберите датасет')
   try {
     exporting.value = true
-    await exportAPI.create({
+    
+    let actualFormat = exportForm.value.format
+    let reqData: any = { 
       dataset_id: exportForm.value.dataset_id,
-      format: exportForm.value.format,
-      include_images: exportForm.value.include_images
-    })
+      include_images: exportForm.value.include_images 
+    }
+    
+    if (actualFormat as string === 'yolo_bbox') {
+      reqData.format = 'yolo' as ExportFormat
+      reqData.yolo_mode = 'bbox'
+    } else {
+      reqData.format = actualFormat as ExportFormat
+    }
+
+    await exportAPI.create(reqData)
     ElMessage.success('Задание на экспорт создано')
     setTimeout(loadData, 2000)
   } catch (e) {
@@ -238,8 +429,20 @@ async function handleStartTraining() {
   }
 }
 
-function downloadFile(job: any) {
-  exportAPI.download(job.id)
+async function downloadFile(job: any) {
+  try {
+    const blob = await exportAPI.download(job.id);
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `dataset_export_${job.id}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    window.URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+  } catch (e) {
+    ElMessage.error('Ошибка при скачивании файла');
+  }
 }
 
 function downloadWeights(jobId: number, format: 'pt' | 'onnx') {

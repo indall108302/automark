@@ -125,6 +125,22 @@
                 <el-icon :size="40" class="mb-2 opacity-20"><CollectionTag /></el-icon>
                 <p>Пока нет размеченных объектов</p>
               </div>
+              
+              <div v-if="stats?.label_distribution && stats.label_distribution.length > 1" class="mt-4 p-4 bg-gray-50 rounded-lg border border-gray-100">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center">
+                    <el-icon :class="classBalance.status === 'success' ? 'text-green-500' : classBalance.status === 'warning' ? 'text-orange-500' : 'text-red-500'" class="mr-2 text-xl">
+                      <Warning v-if="classBalance.status !== 'success'" />
+                      <CircleCheck v-else />
+                    </el-icon>
+                    <span class="font-medium text-gray-700">Анализ сбалансированности:</span>
+                    <span class="ml-2 text-gray-600">{{ classBalance.text }}</span>
+                  </div>
+                  <el-tag v-if="classBalance.ratio && classBalance.ratio !== Infinity" size="small" type="info" effect="plain">
+                    Max/Min: {{ classBalance.ratio.toFixed(1) }}x
+                  </el-tag>
+                </div>
+              </div>
             </el-card>
           </div>
 
@@ -149,6 +165,22 @@
                 <div class="flex justify-between items-center text-sm">
                   <span class="text-gray-500">Создан:</span>
                   <span class="font-medium">{{ formatDate(dataset?.created_at || '') }}</span>
+                </div>
+                
+                <div class="pt-4 mt-2 border-t border-gray-100">
+                  <div class="flex justify-between items-center text-sm mb-2">
+                    <span class="font-medium text-gray-700">Готовность к обучению</span>
+                    <el-tag size="small" :type="trainingReadiness.type" effect="dark">
+                      {{ trainingReadiness.score }} / 100
+                    </el-tag>
+                  </div>
+                  <el-progress 
+                    :percentage="trainingReadiness.score" 
+                    :status="trainingReadiness.status" 
+                    :stroke-width="10"
+                    :show-text="false"
+                  />
+                  <p class="text-xs text-gray-500 mt-2 text-center">{{ trainingReadiness.text }}</p>
                 </div>
               </div>
             </el-card>
@@ -214,7 +246,9 @@ import {
   CollectionTag, 
   Finished,
   Check,
-  Operation
+  Operation,
+  Warning,
+  CircleCheck
 } from '@element-plus/icons-vue'
 import { datasetsAPI } from '@/api/datasets'
 import { labelsAPI } from '@/api/labels'
@@ -238,6 +272,41 @@ const activeTab = ref('overview')
 const totalObjects = computed(() => {
   if (!stats.value?.label_distribution) return 0
   return stats.value.label_distribution.reduce((acc: number, curr: any) => acc + curr.count, 0)
+})
+
+const classBalance = computed(() => {
+  const dist = stats.value?.label_distribution
+  if (!dist || dist.length < 2) return { status: 'info', ratio: 0, text: 'Недостаточно классов для анализа' }
+  const counts = dist.map((d: any) => d.count)
+  const max = Math.max(...counts)
+  const min = Math.min(...counts)
+  if (min === 0) return { status: 'error', ratio: Infinity, text: 'Есть пустые классы (0 объектов)' }
+  const ratio = max / min
+  if (ratio > 5) return { status: 'error', ratio, text: 'Критический дисбаланс (разница > 5 раз)' }
+  if (ratio > 2) return { status: 'warning', ratio, text: 'Средний дисбаланс (разница > 2 раз)' }
+  return { status: 'success', ratio, text: 'Классы хорошо сбалансированы' }
+})
+
+const trainingReadiness = computed(() => {
+  let score = 0
+  const imgCount = stats.value?.image_count || 0
+  const annCount = stats.value?.annotated_count || 0
+  const classes = labels.value.length
+
+  if (classes === 0 || imgCount === 0) return { score: 0, status: 'exception', text: 'Нет данных', type: 'info' }
+
+  // Up to 50 points for raw amount of data (min 200 images is good enough for 50 pts)
+  score += Math.min(50, (imgCount / 200) * 50)
+  
+  // Up to 50 points for annotation completion (100% is ideal)
+  score += Math.min(50, (annCount / imgCount) * 50)
+  
+  score = Math.round(score)
+
+  if (score < 40) return { score, status: 'exception', text: 'Критически мало данных', type: 'danger' }
+  if (score < 70) return { score, status: 'warning', text: 'Подойдет для тестов (Nano)', type: 'warning' }
+  if (score < 90) return { score, status: 'success', text: 'Хороший набор данных', type: 'primary' }
+  return { score, status: 'success', text: 'Отличный датасет', type: 'success' }
 })
 
 // Label form

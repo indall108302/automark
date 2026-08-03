@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.repositories.training import TrainingJobRepository
 from backend.app.models.training import TrainingJob, TrainingStatus
 from backend.app.schemas.training import TrainingCreate, TrainingResponse
-from backend.app.workers.training_worker import run_training_task
+from backend.app.workers.training_worker import run_training_task, run_auto_label_task
 
 class TrainingService:
     def __init__(self, session: AsyncSession):
@@ -15,6 +15,23 @@ class TrainingService:
         
         # Start Celery task
         celery_task = run_training_task.delay(job.id)
+        job.celery_task_id = celery_task.id
+        await self.repo.session.commit()
+        
+        return job
+
+    async def create_auto_label_job(self, dataset_id: int) -> TrainingJob:
+        job_data = {
+            "dataset_id": dataset_id,
+            "model_name": "auto-label-yolo",
+            "epochs": 30,
+            "batch_size": 8,
+            "imgsz": 640
+        }
+        job = await self.repo.create(job_data)
+        
+        # Start Celery task
+        celery_task = run_auto_label_task.delay(job.id)
         job.celery_task_id = celery_task.id
         await self.repo.session.commit()
         

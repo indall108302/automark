@@ -34,8 +34,21 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="created_at" label="Создана" width="180">
+        <el-table-column prop="created_at" label="Создано" width="180">
           <template #default="{ row }">{{ formatDate(row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column label="Действия" width="120" align="right">
+          <template #default="{ row }">
+            <el-button 
+              v-if="row.status === 'running' || row.status === 'pending'"
+              type="danger" 
+              plain 
+              size="small" 
+              @click="cancelTask(row.id)"
+            >
+              Отменить
+            </el-button>
+          </template>
         </el-table-column>
       </el-table>
     </el-card>
@@ -60,10 +73,20 @@ async function loadTasks() {
   }
 }
 
+async function cancelTask(id: number) {
+  try {
+    await analysisAPI.jobs.cancel(id)
+    ElMessage.success('Задача отменена')
+    await loadTasks()
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.detail || 'Ошибка отмены задачи')
+  }
+}
+
 function translateJobType(type: string) {
   const map: Record<string, string> = {
     'video_processing': 'Обработка видео (нарезка)',
-    'auto_annotate': 'Авторазметка SAM2.1',
+    'auto_annotate': 'Авторазметка',
     'export': 'Экспорт датасета',
     'tracking': 'Видео-трекинг'
   }

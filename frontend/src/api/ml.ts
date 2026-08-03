@@ -42,3 +42,24 @@ export const mlApi = {
   track: (data: TrackRequest) => 
     post<{ job_id: number; message: string }>('/ml/track', data),
 };
+
+
+import { get } from './client';
+
+export interface MLModel {
+  id: number;
+  name: string;
+  display_name: string;
+  model_type: string;
+  framework: string;
+  version?: string;
+  is_active: boolean;
+}
+
+export const modelsAPI = {
+  getAll: (model_type?: string) => 
+    get<MLModel[]>(`/ml-models/${model_type ? '?model_type='+model_type : ''}`),
+    
+  exportNetwork: (modelId: number, targetUrl: string) => 
+    post<{ message: string }>(`/ml-models/${modelId}/export-network`, { target_url: targetUrl }),
+};

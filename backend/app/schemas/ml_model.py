@@ -70,3 +70,9 @@ class MLModelResponse(MLModelBase):
     is_default: bool
     created_at: datetime
     updated_at: Optional[datetime] = None
+
+
+class NetworkExportRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    
+    target_url: str = Field(..., description="Target URL or IP:PORT to send the weights")

@@ -1,6 +1,8 @@
 import torch
 import numpy as np
 import os
+import uuid
+import contextlib
 from typing import List, Dict, Any, Optional, Tuple
 from PIL import Image
 import cv2
@@ -261,16 +263,19 @@ class SAM2Inference:
             reverse=reverse
         )
 
-        for out_frame_idx, out_obj_ids, out_mask_logits in video_generator:
-            frame_res = {"frame_idx": out_frame_idx, "objects": []}
-            for i, obj_id in enumerate(out_obj_ids):
-                mask = (out_mask_logits[i] > 0.0).cpu().numpy().squeeze()
-                frame_res["objects"].append({
-                    "obj_id": int(obj_id),
-                    "mask": mask,
-                    "polygon": self.mask_to_polygon(mask)
-                })
-            yield frame_res
+        autocast_ctx = torch.autocast(device_type="cuda", dtype=torch.float16) if self.device == "cuda" else contextlib.nullcontext()
+        
+        with autocast_ctx:
+            for out_frame_idx, out_obj_ids, out_mask_logits in video_generator:
+                frame_res = {"frame_idx": out_frame_idx, "objects": []}
+                for i, obj_id in enumerate(out_obj_ids):
+                    mask = (out_mask_logits[i] > 0.0).cpu().numpy().squeeze()
+                    frame_res["objects"].append({
+                        "obj_id": int(obj_id),
+                        "mask": mask,
+                        "polygon": self.mask_to_polygon(mask)
+                    })
+                yield frame_res
 
     def propagate_in_video(
             self,

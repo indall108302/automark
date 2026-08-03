@@ -49,6 +49,7 @@ class ExportRequest(BaseModel):
 
     # Format-specific options
     yolo_class_names: Optional[Dict[int, str]] = Field(None, description="Label ID to class name mapping for YOLO")
+    yolo_mode: Optional[str] = Field("segmentation", description="YOLO export mode (segmentation or bbox)")
 
 
 class ExportJobResponse(BaseModel):

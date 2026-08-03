@@ -9,7 +9,7 @@ from backend.app.db.base import Base
 
 class ModelType(str, enum.Enum):
     """Types of ML models."""
-    DETECTION = "detection"  # Object detection (Grounding DINO)
+    DETECTION = "detection"  # Object detection (YOLO)
     SEGMENTATION = "segmentation"  # Segmentation (SAM2)
     CLASSIFICATION = "classification"
     KEYPOINT = "keypoint"

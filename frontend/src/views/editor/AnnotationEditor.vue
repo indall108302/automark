@@ -19,7 +19,8 @@ import {
   Operation,
   ArrowLeft,
   ArrowRight,
-  Collection
+  Collection,
+  Edit
 } from '@element-plus/icons-vue';
 
 const route = useRoute();
@@ -41,6 +42,10 @@ const selectedAnnotationId = ref<number | null>(null);
 const isSequence = computed(() => dataset.value?.is_sequence || false);
 
 // Tracking Progress State
+const showAutoLabelDialog = ref(false);
+const selectedAutoLabelModelId = ref<number | null>(null);
+const availableYoloModels = ref<any[]>([]);
+
 const trackingProgressDialog = ref(false);
 const trackingJobId = ref<number | null>(null);
 const trackingProgress = ref<number>(0);
@@ -368,8 +373,8 @@ async function getPrediction(activeBox: any = null) {
     }
   } catch (err: any) {
     console.error('SAM2.1 Error:', err);
-    const msg = err.response?.data?.detail || err.message || 'Ошибка SAM2.1';
-    ElMessage.error(`Ошибка SAM2.1: ${msg}`);
+    const msg = err.response?.data?.detail || err.message || 'Ошибка умной разметки';
+    ElMessage.error(`Ошибка умной разметки: ${msg}`);
   }
 }
 
@@ -447,7 +452,7 @@ async function handleAnchorDragEnd(e: any, annot: Annotation, index: number) {
   const newX = e.target.x();
   const newY = e.target.y();
   
-  if (annot.type === 'polygon' && (annot.geometry as any).points) {
+  if (annot.type.toLowerCase() === 'polygon' && (annot.geometry as any).points) {
     const newPoints = [...(annot.geometry as any).points];
     newPoints[index] = [newX, newY];
     
@@ -495,7 +500,7 @@ async function startTracking() {
       const frameIdx = imageIdToIndex.get(annot.image_id);
       if (frameIdx === undefined) continue;
       
-      if (annot.type === 'bbox') {
+      if (annot.type.toLowerCase() === 'bbox') {
         const geom = annot.geometry as any;
         trackingPrompts.push({
           frame_idx: frameIdx,
@@ -503,7 +508,7 @@ async function startTracking() {
           obj_id: annot.id,
           label_id: annot.label_id
         });
-      } else if (annot.type === 'polygon') {
+      } else if (annot.type.toLowerCase() === 'polygon') {
         const geom = annot.geometry as any;
         const pts = geom.points;
         if (pts && pts.length > 0) {
@@ -545,7 +550,7 @@ async function startTracking() {
     }
 
     if (trackingPrompts.length === 0) {
-      return ElMessage.warning('Сначала разметьте объект (точками SAM2.1 или сохраните хотя бы один Box)');
+      return ElMessage.warning('Сначала разметьте объект (точками умной разметки или сохраните хотя бы один Box)');
     }
     
     // Sort prompts by frame index (SAM2.1 prefers this)
@@ -604,6 +609,55 @@ async function pollTrackingProgress() {
   }
 }
 
+const isAutoLabeling = ref(false);
+
+async function openAutoLabelDialog() {
+  try {
+    isAutoLabeling.value = true;
+    const modelsResponse = await analysisAPI.models.getAll({ model_type: 'detection' });
+    availableYoloModels.value = modelsResponse.filter(m => m.name !== 'sam2_hiera_large' && m.name !== 'sam2');
+    
+    if (availableYoloModels.value.length === 0) {
+      ElMessage.warning('Модели YOLO не найдены. Обучите модель на вкладке Export.');
+      return;
+    }
+    
+    // Default to newest model
+    availableYoloModels.value.sort((a, b) => b.id - a.id);
+    selectedAutoLabelModelId.value = availableYoloModels.value[0].id;
+    showAutoLabelDialog.value = true;
+  } catch (e) {
+    ElMessage.error('Ошибка загрузки моделей');
+  } finally {
+    isAutoLabeling.value = false;
+  }
+}
+
+async function confirmAutoLabel() {
+  if (!selectedAutoLabelModelId.value) return;
+  try {
+    showAutoLabelDialog.value = false;
+    isAutoLabeling.value = true;
+    
+    const response = await analysisAPI.autoAnnotate({
+      dataset_id: datasetId,
+      model_id: selectedAutoLabelModelId.value
+    });
+    
+    trackingJobId.value = response.id;
+    trackingProgressDialog.value = true;
+    trackingProgress.value = 0;
+    trackingStatus.value = 'pending';
+    trackingAction.value = 'Запуск YOLO...';
+    pollTrackingProgress(); 
+  } catch (e) {
+    ElMessage.error('Ошибка запуска авторазметки');
+  } finally {
+    isAutoLabeling.value = false;
+  }
+}
+
+
 function clearPoints() {
   points.value = [];
   polygon.value = [];
@@ -655,10 +709,26 @@ function handleKeyDown(e: KeyboardEvent) {
   if (e.code === 'KeyD' || e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight' || e.key === 'в' || e.key === 'В') {
       nextImage();
   }
+  
+  if (e.code === 'KeyS' || e.key === 's' || e.key === 'S' || e.key === 'ы' || e.key === 'Ы') {
+      saveAnnotation();
+  }
+  if (e.code === 'KeyF' || e.key === 'f' || e.key === 'F' || e.key === 'а' || e.key === 'А') {
+      clearPoints();
+  }
+  
+  // 1-9 hotkeys for label selection
+  if (e.key >= '1' && e.key <= '9') {
+      const idx = parseInt(e.key) - 1;
+      if (labels.value && idx >= 0 && idx < labels.value.length) {
+          selectedLabelId.value = labels.value[idx].id;
+      }
+  }
 }
 
 // Label Management
 const showLabelDialog = ref(false);
+const editingLabelId = ref<number | null>(null);
 const isAutoFlow = ref(false);
 const labelForm = ref({ name: '', color: '#409EFF' });
 const predefineColors = ['#ff4500', '#ff8c00', '#ffd700', '#90ee90', '#00ced1', '#1e90ff', '#c71585', '#409EFF', '#67C23A', '#E6A23C', '#F56C6C'];
@@ -669,32 +739,61 @@ function getUniqueColor() {
   if (availableColors.length > 0) {
     return availableColors[Math.floor(Math.random() * availableColors.length)];
   }
-  // Fallback to a random color if all predefined are used
   return '#' + Math.floor(Math.random()*16777215).toString(16).padStart(6, '0');
 }
 
 function openNewLabelDialog(autoFlow = false) {
+  editingLabelId.value = null;
   labelForm.value = { name: '', color: getUniqueColor() };
   isAutoFlow.value = autoFlow;
   showLabelDialog.value = true;
 }
 
-async function handleCreateLabel() {
+function openEditLabelDialog(label: any) {
+  editingLabelId.value = label.id;
+  labelForm.value = { name: label.name, color: label.color || '#409EFF' };
+  isAutoFlow.value = false;
+  showLabelDialog.value = true;
+}
+
+async function handleDeleteLabel(label: any) {
+  try {
+    await ElMessageBox.confirm(`Удалить класс "${label.name}"? Это также удалит все связанные аннотации.`, 'Удаление класса', { type: 'warning' });
+    await labelsAPI.delete(label.id);
+    labels.value = labels.value.filter(l => l.id !== label.id);
+    if (selectedLabelId.value === label.id) {
+      selectedLabelId.value = labels.value.length > 0 ? labels.value[0].id : null;
+    }
+    ElMessage.success('Класс удален');
+    if (currentImage.value?.id) {
+      await loadAnnotations(currentImage.value.id);
+    }
+  } catch (e) {
+    // User cancelled
+  }
+}
+
+async function handleSaveLabel() {
   if (!labelForm.value.name) return ElMessage.warning('Введите название класса');
   try {
-    const newLabel = await labelsAPI.create({
-      ...labelForm.value,
-      dataset_id: datasetId
-    });
-    ElMessage.success('Класс добавлен');
+    if (editingLabelId.value) {
+      const updated = await labelsAPI.update(editingLabelId.value, labelForm.value);
+      const index = labels.value.findIndex(l => l.id === editingLabelId.value);
+      if (index !== -1) labels.value[index] = updated;
+      ElMessage.success('Класс обновлен');
+    } else {
+      const newLabel = await labelsAPI.create({
+        ...labelForm.value,
+        dataset_id: datasetId
+      });
+      ElMessage.success('Класс добавлен');
+      labels.value.push(newLabel);
+      selectedLabelId.value = newLabel.id;
+    }
     showLabelDialog.value = false;
-    labels.value = await labelsAPI.getByDataset(datasetId);
     
-    // Select the newly created label
-    selectedLabelId.value = newLabel.id;
-
-    // If we were in the middle of saving, trigger save again
-    if (isAutoFlow.value) {
+    // If we were in the middle of saving (only for new labels), trigger save again
+    if (isAutoFlow.value && !editingLabelId.value) {
       isAutoFlow.value = false;
       if (polygon.value.length > 0) {
         saveAnnotation();
@@ -703,13 +802,13 @@ async function handleCreateLabel() {
       }
     }
   } catch (e) {
-    ElMessage.error('Ошибка при создании класса');
+    console.error(e);
+    ElMessage.error('Ошибка сохранения класса');
   }
 }
 
-import { imagesAPI } from '@/api/images';
-
 const skipDeleteConfirm = ref(false);
+
 
 async function deleteCurrentImage() {
   if (!currentImage.value) return;
@@ -724,7 +823,7 @@ async function deleteCurrentImage() {
             h('p', null, 'Вы уверены, что хотите удалить этот кадр из датасета? Это действие необратимо.'),
             h(ElCheckbox, {
               modelValue: checked.value,
-              'onUpdate:modelValue': (val: boolean) => { 
+              'onUpdate:modelValue': (val: any) => { 
                 checked.value = val; 
                 localSkipValue = val; 
               },
@@ -824,6 +923,16 @@ async function deleteCurrentImage() {
           >
             Разметить на следующих кадрах
           </el-button>
+          
+          <el-button 
+            v-if="isSequence" 
+            type="primary" 
+            size="small" 
+            @click="openAutoLabelDialog" 
+            :loading="isAutoLabeling"
+          >
+            Авто-разметка
+          </el-button>
         </div>
       </div>
 
@@ -846,7 +955,7 @@ async function deleteCurrentImage() {
             <template v-for="annot in savedAnnotations" :key="annot.id">
                 <!-- Polygon -->
                 <v-line 
-                  v-if="annot.type === 'polygon' && (annot.geometry as any).points"
+                  v-if="annot.type.toLowerCase() === 'polygon' && (annot.geometry as any).points"
                   @click="handleShapeClick(annot.id)"
                   :config="{
                     points: (annot.geometry as any).points.flatMap((p: any) => [p[0], p[1]]),
@@ -861,7 +970,7 @@ async function deleteCurrentImage() {
                 
                 <!-- Box -->
                 <v-rect
-                  v-if="annot.type === 'bbox' && (annot.geometry as any).width"
+                  v-if="annot.type.toLowerCase() === 'bbox' && (annot.geometry as any).width"
                   @click="handleShapeClick(annot.id)"
                   :config="{
                     x: (annot.geometry as any).x,
@@ -876,7 +985,7 @@ async function deleteCurrentImage() {
                 />
                 
                 <!-- Anchors for selected polygon -->
-                <template v-if="currentMode === 'edit' && selectedAnnotationId === annot.id && annot.type === 'polygon'">
+                <template v-if="currentMode === 'edit' && selectedAnnotationId === annot.id && annot.type.toLowerCase() === 'polygon'">
                    <v-circle
                       v-for="(pt, idx) in (annot.geometry as any).points"
                       :key="idx"
@@ -996,8 +1105,18 @@ async function deleteCurrentImage() {
             :class="['label-item', { selected: selectedLabelId === label.id }]"
             @click="selectedLabelId = label.id"
           >
-            <div class="color-dot" :style="{ backgroundColor: label.color }"></div>
-            <span>{{ label.name }}</span>
+            <div class="flex items-center flex-1 overflow-hidden">
+              <div class="color-dot mr-2" :style="{ backgroundColor: label.color }"></div>
+              <span class="truncate">{{ label.name }}</span>
+            </div>
+            <div class="flex gap-1" v-if="selectedLabelId === label.id">
+              <el-button type="primary" link size="small" class="px-0" @click.stop="openEditLabelDialog(label)">
+                <el-icon><Edit /></el-icon>
+              </el-button>
+              <el-button type="danger" link size="small" class="px-0 ml-1" @click.stop="handleDeleteLabel(label)">
+                <el-icon><Delete /></el-icon>
+              </el-button>
+            </div>
           </div>
           
           <el-button class="mt-3 w-full" size="small" plain @click="openNewLabelDialog(false)">
@@ -1015,16 +1134,16 @@ async function deleteCurrentImage() {
       </div>
     </div>
 
-    <!-- New Label Dialog -->
+    <!-- New/Edit Label Dialog -->
     <el-dialog 
       v-model="showLabelDialog" 
-      title="Добавить класс" 
+      :title="editingLabelId ? 'Редактировать класс' : 'Добавить класс'" 
       width="400px"
       :show-close="!isAutoFlow"
       :close-on-click-modal="!isAutoFlow"
       :close-on-press-escape="!isAutoFlow"
     >
-      <el-form :model="labelForm" label-position="top" @submit.prevent="handleCreateLabel">
+      <el-form :model="labelForm" label-position="top" @submit.prevent="handleSaveLabel">
         <el-form-item label="Название класса" required>
           <el-input v-model="labelForm.name" placeholder="Напр. Машина, Пешеход..." autofocus />
         </el-form-item>
@@ -1034,7 +1153,30 @@ async function deleteCurrentImage() {
       </el-form>
       <template #footer>
         <el-button v-if="!isAutoFlow" @click="showLabelDialog = false">Отмена</el-button>
-        <el-button type="primary" @click="handleCreateLabel">Создать и Сохранить</el-button>
+        <el-button type="primary" @click="handleSaveLabel">{{ editingLabelId ? 'Сохранить' : 'Создать' }}</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- Auto Label Model Selection Dialog -->
+    <el-dialog v-model="showAutoLabelDialog" title="Выбор модели" width="400px">
+      <div class="mb-4 text-gray-600">
+        Выберите модель YOLO для автоматической разметки всех кадров.
+      </div>
+      <el-form label-position="top">
+        <el-form-item label="Модель">
+          <el-select v-model="selectedAutoLabelModelId" class="w-full">
+            <el-option
+              v-for="model in availableYoloModels"
+              :key="model.id"
+              :label="model.display_name"
+              :value="model.id"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="showAutoLabelDialog = false">Отмена</el-button>
+        <el-button type="primary" @click="confirmAutoLabel">Запустить</el-button>
       </template>
     </el-dialog>
 

@@ -22,8 +22,8 @@ class AutoAnnotateRequest(BaseModel):
     task_id: Optional[int] = Field(None, description="Task to annotate (mutually exclusive with dataset_id)")
     image_ids: Optional[List[int]] = Field(None, description="Specific images to annotate (optional)")
 
-    # Grounding DINO parameters
-    text_prompt: str = Field(..., description="Text prompt for Grounding DINO (e.g., 'car . person . bicycle')")
+    # Detection parameters
+    text_prompt: Optional[str] = Field(None, description="Text prompt for SAM2 (if supported)")
     box_threshold: float = Field(0.35, ge=0.0, le=1.0, description="Box confidence threshold")
     text_threshold: float = Field(0.25, ge=0.0, le=1.0, description="Text confidence threshold")
 

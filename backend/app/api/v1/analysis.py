@@ -20,7 +20,7 @@ async def start_auto_annotation(
         db: AsyncSession = Depends(get_db),
 ):
     """
-    Start automatic annotation using Grounding DINO + SAM2.
+    Start automatic annotation using YOLO + SAM2.
 
     Example request:
     ```

@@ -286,6 +286,7 @@ async def export_yolo(
         yolo_lines = []
 
         for ann in img_annotations:
+            yolo_mode = params.get("yolo_mode", "segmentation")
             line = YOLOConverter.convert_annotation(
                 {
                     "type": ann.type.value,
@@ -294,7 +295,8 @@ async def export_yolo(
                 },
                 img.width,
                 img.height,
-                label_id_to_class
+                label_id_to_class,
+                yolo_mode=yolo_mode
             )
             if line:
                 yolo_lines.append(line)

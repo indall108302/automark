@@ -37,7 +37,7 @@ import {
   FolderOpened,
   Edit,
   Document,
-  Operation,
+
   Download,
 } from '@element-plus/icons-vue'
 import { useUIStore } from '@/stores/ui'
@@ -52,7 +52,7 @@ const menuItems = [
   { path: '/datasets', label: 'Datasets', icon: FolderOpened },
   { path: '/datasets', label: 'Разметка', icon: Edit },
   { path: '/tasks', label: 'Tasks', icon: Document },
-  { path: '/analysis', label: 'Analysis', icon: Operation },
+
   { path: '/export', label: 'Export', icon: Download },
 ]
 

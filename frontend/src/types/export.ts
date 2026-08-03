@@ -20,6 +20,7 @@ export interface ExportRequest {
   include_crowd?: boolean
   save_empty_images?: boolean
   yolo_class_names?: Record<number, string>
+  yolo_mode?: string
 }
 
 export interface ExportJob {

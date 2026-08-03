@@ -21,9 +21,23 @@ build/
 htmlcov/
 
 # Backend specific
+.env
 backend/.env
+storage/
 backend/storage/
+backend/scratch/
+*.db
 backend/app/db/test.db
+frontend/editor_diff.txt
+
+# Media & Test files
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.jpg
+*.jpeg
+*.png
 
 # Frontend specific
 frontend/node_modules/
